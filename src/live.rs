@@ -9,7 +9,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// Observado el 23 de diciembre de 2026 en la primera prueba real.
-pub const WARNING: &str = "AVISO. No escribas mientras dure la prueba. En esta unidad una tecla se quedó repitiendo al escribir.";
+pub const WARNING: &str = "AVISO. No escribas hasta que termine el comando. En esta unidad una tecla se quedó repitiendo al volver el efecto normal.";
 pub const MAX_FRAMES: u32 = 30;
 pub const WINDOW: Duration = Duration::from_secs(3);
 const PERIOD: Duration = Duration::from_millis(100);

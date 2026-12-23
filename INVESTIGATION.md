@@ -2,7 +2,7 @@
 
 **Windows 11 Pro x64, compilación 26300 · 23 de diciembre de 2026**
 
-**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. El perfil de iluminación se leyó y respaldó por ambas conexiones. Un color temporal por USB se vio en el teclado sin escribir el perfil, pero durante la prueba una tecla se quedó repitiendo. **El modo Live no se considera apto para usarse mientras se escribe.** No se ha escrito ningún ajuste. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta la identificación, la [Fase 2B](#fase-2b), el perfil, y la [Fase 2C](#fase-2c), el primer color real.
+**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. El perfil de iluminación se leyó y respaldó por ambas conexiones. Un color temporal por USB se vio en el teclado sin escribir el perfil, pero una tecla se quedó repitiendo cuando volvió el efecto normal. **Falta aclarar ese cambio de efecto antes de usar Live mientras se escribe.** No se ha escrito ningún ajuste. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta la identificación, la [Fase 2B](#fase-2b), el perfil, y la [Fase 2C](#fase-2c), el primer color real.
 
 ## Dictamen de la Fase 1
 
@@ -321,21 +321,25 @@ TX  06 08 00 00 01 00 7A 01  FF 00 55 …   (520 bytes, 30 veces)
 
 ### Incidente, tecla repetida
 
-El propietario contó que, al escribir «color», el teclado se quedó escribiendo `llllllll`. Se recuperó solo y después escribía con normalidad. Es un efecto adverso relevante, porque impide usar Live con seguridad mientras se escribe.
+El propietario contó que, al escribir «color», el teclado se quedó escribiendo `llllllll`. Se recuperó solo y después escribía con normalidad. Precisó que ocurrió **cuando se apagó el rosa y volvía el efecto normal, no mientras se veía el color**.
 
-- **Lo observado.** Una repetición en una sola prueba. No se registró el instante exacto, así que no se sabe si ocurrió durante el envío, al volver el efecto o en la relectura. La CLI no abrió las colecciones de teclado.
-- **Hipótesis principal.** El microcontrolador atiende tarde las teclas mientras recibe los cuadros, y Windows repite la letra hasta que llega el aviso de que se soltó. No está comprobado.
-- **Precedente.** En un [Redragon K580](https://forum.signalrgb.com/t/redragon-k580-vata-is-not-working-properly-the-keys-are-sticking/9575) con SignalRGB se pegaban las teclas. Su dueño lo resolvió con paquetes más pequeños y más pausa entre ellos, y lo atribuyó a un microcontrolador poco potente. Es otro modelo y otro protocolo.
+- **Lo observado.** Una repetición en una sola prueba, situada por el propietario en el cambio de efecto. No hay un registro con tiempos. La CLI no abrió las colecciones de teclado.
+- **Qué enviaba la CLI entonces.** Ya no mandaba cuadros. Según las pausas del código, la consulta de identidad salió 1,1 segundos después del último cuadro y la de perfil, unos 2,1 segundos después.
+- **Hipótesis principal.** Al volver a su efecto, el teclado está ocupado un instante y atiende tarde el aviso de tecla soltada, así que Windows repite la letra. Encaja con Nicx-ARG, que espera 400 ms tras cambiar el perfil porque «el teclado repinta al cambiar de modo».
+- **Alternativa sin descartar.** Que influyera la consulta de identidad, si coincidió con el cambio. Se desconoce cuánto dura el color tras el último cuadro.
+- **Qué debilita.** La idea inicial de que el envío continuo de cuadros retrasaba las teclas. Una sola prueba no basta para descartarla.
+- **Precedente.** En un [Redragon K580](https://forum.signalrgb.com/t/redragon-k580-vata-is-not-working-properly-the-keys-are-sticking/9575) con SignalRGB se pegaban las teclas. Su dueño lo resolvió con paquetes más pequeños y más pausa entre ellos, y lo atribuyó a un microcontrolador poco potente. Es otro modelo y otro protocolo, y allí ocurría durante el envío.
 - **Sin otros casos.** No se encontraron informes similares en los repositorios consultados para el K673.
 
 La CLI muestra ahora un aviso antes de transmitir. No se repitió la prueba.
 
 ### Opciones siguientes
 
-1. **Color fijo con el efecto Steady del teclado.** Se escribiría la configuración una vez y el teclado mantendría el color sin tráfico continuo. Es la opción recomendada para un color fijo. Es una escritura persistente, así que antes hay que leer y respaldar la paleta por USB, contrastar su formato y preparar una restauración verificada. Cada paso requiere autorización.
-2. **Reducir el tráfico de Live.** Medir cuánto dura un solo cuadro en pantalla y si bastan menos envíos por segundo. Las pruebas se harían sin escribir. Solo después tendría sentido comprobar la escritura con una prueba específica de teclas repetidas.
+1. **Medir el cambio de efecto.** Repetir los 3 segundos de color y no enviar ninguna consulta hasta 5 segundos después del último cuadro. Mientras tanto, la CLI anotaría cuándo se pulsa, se repite y se suelta una tecla, solo en su propia ventana y sin guardar qué tecla es. Eso separaría las dos hipótesis. Conviene hacerlo primero, porque las otras opciones también cambian de efecto.
+2. **Color fijo con el efecto Steady del teclado.** Se escribiría la configuración una vez y el teclado mantendría el color sin tráfico continuo. Es una escritura persistente. Antes hay que leer y respaldar la paleta por USB, contrastar su formato y preparar una restauración verificada.
+3. **Live para música, animaciones y pantalla.** Si el problema está solo en el cambio de efecto, bastaría con no cortar la transmisión mientras haya teclas pulsadas. También habría que evitar pausas que devuelvan el efecto normal a mitad de uso.
 
-La música, las animaciones y la sincronización con la pantalla dependen de la segunda opción. Quedan en espera hasta resolver el incidente.
+Cada opción requiere autorización.
 
 ### Verificación de la Fase 2C
 

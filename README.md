@@ -70,7 +70,7 @@ El respaldo contiene los 128 bytes del perfil. **No incluye la paleta, los color
 cargo run --release -- live "#FF0055" backups\RESPALDO-USB.json --confirm
 ```
 
-> **No escribas mientras dure la prueba.** En la primera ejecución real el color se vio bien, pero una tecla se quedó repitiendo mientras el propietario escribía. La causa no está confirmada. No uses este modo de forma continua. Los detalles están en la [Fase 2C](INVESTIGATION.md#fase-2c).
+> **No escribas hasta que termine el comando.** En la primera ejecución real el color se vio bien, pero una tecla se quedó repitiendo cuando se apagó y volvió el efecto normal. La causa no está confirmada. Los detalles están en la [Fase 2C](INVESTIGATION.md#fase-2c).
 
 El comando exige la firma `0xBA` y un perfil actual idéntico al respaldo USB indicado. Si algo difiere, no envía color. Después transmite el mismo cuadro hasta 30 veces en 3 segundos, sin superar 10 por segundo, espera un segundo y vuelve a leer el perfil. No reintenta un envío fallido ni escribe el perfil, y avisa si algún byte cambió.
 
