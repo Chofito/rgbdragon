@@ -1,11 +1,12 @@
 //! Avisa de qué zona encender al pulsar una tecla del K673.
 //! Usa Raw Input, que entrega una copia del evento. No puede retrasar ni bloquear la
 //! escritura, a diferencia de un gancho global. No se guarda ni se muestra qué se escribe.
+use crate::control::Control;
 use crate::keys;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC,
@@ -65,21 +66,26 @@ fn event(make: u16, flags: u16) -> Option<Event> {
 }
 
 /// Escucha en un hilo propio que es el único dueño de la suscripción. Ninguna función
-/// espera, porque quien la usa no puede dejar de enviar color.
+/// espera, porque quien la usa no puede dejar de enviar color. Termina al soltarlo o al
+/// acabar la sesión, lo que ocurra antes.
 pub struct Listener {
     events: Receiver<Result<Event, String>>,
     wanted: Arc<AtomicBool>,
 }
 
 impl Listener {
-    pub fn start() -> Self {
+    pub fn start(control: Arc<Control>) -> Self {
         let (sender, events) = mpsc::channel();
         let wanted = Arc::new(AtomicBool::new(false));
         let weak = Arc::downgrade(&wanted);
         thread::spawn(move || {
             // La suscripción es única en todo el programa: espera a que acabe la anterior.
             let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Err(e) = listen(&weak, &sender) {
+            let wanted = || {
+                let wanted = weak.upgrade()?.load(Ordering::Relaxed);
+                (!control.ended()).then_some(wanted)
+            };
+            if let Err(e) = listen(wanted, &sender) {
                 let _ = sender.send(Err(e.to_string()));
             }
         });
@@ -158,8 +164,11 @@ impl Drop for Hidden {
     }
 }
 
-/// Atiende mensajes hasta que nadie conserva `wanted`.
-fn listen(wanted: &Weak<AtomicBool>, events: &Sender<Result<Event, String>>) -> WinResult<()> {
+/// Atiende mensajes hasta que `wanted` devuelve `None`.
+fn listen(
+    wanted: impl Fn() -> Option<bool>,
+    events: &Sender<Result<Event, String>>,
+) -> WinResult<()> {
     let mut window = Hidden::open()?;
     // SAFETY: temporizador de una ventana propia, sin función asociada.
     if unsafe { SetTimer(window.window, 1, CHECK_MS, None) } == 0 {
@@ -167,7 +176,7 @@ fn listen(wanted: &Weak<AtomicBool>, events: &Sender<Result<Event, String>>) -> 
     }
     let mut known: HashMap<isize, bool> = HashMap::new();
     let mut message = MSG::default();
-    while let Some(want) = wanted.upgrade().map(|w| w.load(Ordering::Relaxed)) {
+    while let Some(want) = wanted() {
         window.subscribe(want)?;
         // SAFETY: mensajes de la ventana de este hilo. El temporizador garantiza que
         // la espera sea corta.
@@ -216,6 +225,8 @@ fn read(message: &MSG, known: &mut HashMap<isize, bool>) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
 
     #[test]
     fn windows_accepts_the_subscription() {
@@ -228,13 +239,21 @@ mod tests {
     #[test]
     fn the_listener_ends_on_its_own_without_anyone_typing() {
         // Nunca pide teclas, así que no lee ninguna.
-        let wanted = Arc::new(AtomicBool::new(false));
-        let weak = Arc::downgrade(&wanted);
-        let (sender, events) = mpsc::channel();
-        let thread = thread::spawn(move || listen(&weak, &sender));
+        let closed = |events: &Receiver<_>| {
+            matches!(
+                events.recv_timeout(Duration::from_secs(5)),
+                Err(RecvTimeoutError::Disconnected)
+            )
+        };
+        let control: Arc<Control> = Arc::default();
+        let Listener { events, wanted } = Listener::start(Arc::clone(&control));
         drop(wanted);
-        thread.join().unwrap().unwrap();
-        assert!(events.try_recv().is_err());
+        assert!(closed(&events));
+
+        // También si quien lo usa se queda atascado y no lo suelta.
+        let stuck = Listener::start(Arc::clone(&control));
+        control.end(None);
+        assert!(closed(&stuck.events));
     }
 
     #[test]

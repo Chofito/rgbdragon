@@ -76,6 +76,7 @@ pub struct Control {
     status: Mutex<Status>,
     lights: Mutex<Option<Pixels>>,
     stop: AtomicBool,
+    ended: AtomicBool,
 }
 
 /// Los datos son simples y quedan enteros aunque falle un hilo.
@@ -165,14 +166,23 @@ impl Control {
             ..Status::default()
         };
         self.stop.store(false, Ordering::Release);
+        self.ended.store(false, Ordering::Release);
         true
     }
 
+    /// Sin mensaje nuevo conserva el que hubiera, para que dé tiempo a leerlo.
     pub fn end(&self, message: Option<String>) {
-        *lock(&self.status) = Status {
-            message,
+        let mut status = lock(&self.status);
+        self.ended.store(true, Ordering::Release);
+        *status = Status {
+            message: message.or_else(|| status.message.take()),
             ..Status::default()
         };
+    }
+
+    /// La sesión acabó, aunque el hilo que transmitía siga atascado en Windows.
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
     }
 }
 
@@ -186,15 +196,17 @@ mod tests {
         control.request_stop();
         assert_eq!(control.status().phase, Phase::Off);
         assert!(control.begin());
-        assert!(!control.stop_requested());
+        assert!(!control.stop_requested() && !control.ended());
         assert!(!control.begin());
         control.update(|s| s.audio = true);
         control.end(Some("motivo".into()));
         let status = control.status();
         assert_eq!((status.phase, status.audio), (Phase::Off, false));
         assert_eq!(status.message.as_deref(), Some("motivo"));
+        assert!(control.ended());
         assert!(control.begin());
         assert_eq!(control.status().message, None);
+        assert!(!control.ended());
         assert!(control.start());
         assert_eq!(control.status().phase, Phase::On);
         control.request_stop();
@@ -209,5 +221,16 @@ mod tests {
         let status = control.status();
         assert_eq!((status.phase, status.audio), (Phase::Off, false));
         assert_eq!(status.message.as_deref(), Some("plazo"));
+    }
+
+    #[test]
+    fn a_clean_end_keeps_an_unread_message() {
+        let control = Control::default();
+        assert!(control.begin());
+        control.tell("no se guardó".into());
+        control.end(None);
+        let status = control.status();
+        assert_eq!(status.phase, Phase::Off);
+        assert_eq!(status.message.as_deref(), Some("no se guardó"));
     }
 }

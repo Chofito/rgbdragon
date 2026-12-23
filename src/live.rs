@@ -227,15 +227,20 @@ impl Outcome {
 impl Outcome {
     /// Explicación breve para la interfaz. El detalle completo es el de la consola.
     pub fn problem(&self) -> String {
-        match (&self.changes, &self.stopped) {
-            (Ok(changes), _) if !changes.is_empty() => format!(
+        let profile = match &self.changes {
+            Ok(changes) if changes.is_empty() => None,
+            Ok(changes) => Some(format!(
                 "La configuración del teclado cambió en {} bytes durante la sesión. Revísala antes de seguir.",
                 changes.len()
-            ),
-            (_, Some(reason)) => format!("Las luces se detuvieron. {reason}"),
-            (Err(e), None) => format!("No se pudo comprobar el teclado al terminar. {e}"),
-            (Ok(_), None) => String::new(),
-        }
+            )),
+            Err(e) => Some(format!("No se pudo comprobar el teclado al terminar. {e}")),
+        };
+        let stopped = self
+            .stopped
+            .as_ref()
+            .map(|reason| format!("Las luces se detuvieron. {reason}"));
+        let problems: Vec<_> = [profile, stopped].into_iter().flatten().collect();
+        problems.join(" ")
     }
 }
 
@@ -288,13 +293,16 @@ fn stream(
     link: &mut impl Link,
     limits: Limits,
     control: &Control,
-    paint: &mut Paint,
+    paint: &mut impl FnMut() -> Result<Pixels, String>,
 ) -> (u32, Option<String>) {
     let start = link.clock();
     let mut frames = 0;
     let mut stopping: Option<Duration> = None;
     let mut last = start;
-    while frames < limits.frames && link.clock().saturating_sub(start) < limits.window {
+    // Una vez pedido el final manda RELEASE, aunque el tope llegue antes.
+    while stopping.is_some()
+        || frames < limits.frames && link.clock().saturating_sub(start) < limits.window
+    {
         match stopping {
             Some(at) if link.clock().saturating_sub(at) >= RELEASE => break,
             None if control.stop_requested() => {
@@ -329,10 +337,11 @@ fn stream(
 
 /// Identidad BA, perfil igual al respaldo, cuadros y relectura. Todo en la misma sesión.
 /// `None` si se pidió parar antes del primer cuadro. Cualquier otro final sin color es un error.
+/// Se queda con `paint` para soltarlo con el último cuadro.
 pub fn run(
     link: &mut impl Link,
     plan: &Plan,
-    paint: &mut Paint,
+    mut paint: impl FnMut() -> Result<Pixels, String>,
 ) -> Result<Option<Outcome>, String> {
     let before = read(link).map_err(|e| format!("{e} Sin enviar color."))?;
     if let Some(expected) = &plan.expected {
@@ -348,7 +357,9 @@ pub fn run(
         return Ok(None);
     }
     let start = link.clock();
-    let (frames, stopped) = stream(link, plan.limits, &plan.control, paint);
+    let (frames, stopped) = stream(link, plan.limits, &plan.control, &mut paint);
+    // Sin color ya no hacen falta el sonido, la portada ni las teclas.
+    drop(paint);
     plan.control.set_phase(Phase::Stopping);
     plan.control.set_lights(None);
     let elapsed = link.clock().saturating_sub(start);
@@ -398,6 +409,7 @@ pub fn preview(color: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Weak;
 
     const RGB: [u8; 3] = [0xff, 0, 0x55];
 
@@ -426,6 +438,8 @@ mod tests {
         profiles: Vec<Profile>,
         fail_at: Option<u32>,
         stop_at: Option<(Duration, Arc<Control>)>,
+        /// Lo que retiene el origen del color mientras existe.
+        source: Weak<()>,
         log: Vec<&'static str>,
         sent_at: Vec<Duration>,
     }
@@ -439,6 +453,7 @@ mod tests {
                 profiles: profiles.iter().rev().map(|&b| profile_with(b)).collect(),
                 fail_at: None,
                 stop_at: None,
+                source: Weak::new(),
                 log: vec![],
                 sent_at: vec![],
             }
@@ -479,6 +494,9 @@ mod tests {
 
         fn pause(&mut self, duration: Duration) -> Result<(), String> {
             self.now += duration;
+            if duration == QUIET {
+                assert!(self.source.upgrade().is_none(), "sigue leyendo sin color");
+            }
             if let Some((at, control)) = &self.stop_at
                 && self.now >= *at
             {
@@ -580,6 +598,15 @@ mod tests {
         assert_eq!(outcome.frames, 60);
         assert_eq!(link.now, SETTLE + outcome.elapsed + QUIET);
 
+        // Con Enter justo antes del tope también se completan los 2 s.
+        let late = audio_plan();
+        let mut link = Fake::new(&[4, 4]);
+        let at = AUDIO.window - PERIOD * 5;
+        link.stop_at = Some((SETTLE + at, Arc::clone(late.control())));
+        let outcome = run(&mut link, &late, &mut rising).unwrap().unwrap();
+        assert!(outcome.clean());
+        assert_eq!(outcome.elapsed, at + RELEASE);
+
         // El espectáculo no tiene tope de tiempo, pero sí responde a Enter.
         let endless = Plan::show(Arc::default(), profile_with(4)).unwrap();
         let mut link = Fake::new(&[4, 4]);
@@ -641,6 +668,22 @@ mod tests {
         assert!(control.begin());
         assert!(run(&mut other, &plan, &mut fixed).is_err());
         assert_eq!(other.log, ["id"]);
+    }
+
+    #[test]
+    fn sound_cover_and_keys_are_released_with_the_last_frame() {
+        for fail_at in [None, Some(2)] {
+            let mut link = Fake::new(&[4, 4]);
+            link.fail_at = fail_at;
+            let token = Arc::new(());
+            link.source = Arc::downgrade(&token);
+            // `Fake::pause` lo comprueba al empezar el silencio final.
+            let outcome = run(&mut link, &plan(), move || {
+                let _held = &token;
+                Ok([RGB; 96])
+            });
+            assert!(outcome.unwrap().unwrap().frames > 0);
+        }
     }
 
     #[test]
@@ -707,5 +750,11 @@ mod tests {
         let outcome = run_color(&mut link).unwrap();
         assert!(!outcome.clean());
         assert!(outcome.to_string().contains("No se pudo releer"));
+
+        // Si además se cortó el envío, la interfaz cuenta las dos cosas.
+        let mut link = Fake::new(&[4]);
+        link.fail_at = Some(3);
+        let problem = run_color(&mut link).unwrap().problem();
+        assert!(problem.contains("desconectado") && problem.contains("No se pudo comprobar"));
     }
 }

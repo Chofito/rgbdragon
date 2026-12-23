@@ -113,7 +113,7 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
 pub fn live(d: Device, plan: live::Plan) -> Result<Option<live::Outcome>, String> {
     supervised(d, Route::Usb, LIVE_DEADLINE, move |file, deadline| {
         // Si no hay audio, falla antes de enviar nada.
-        let mut paint = plan.paint()?;
+        let paint = plan.paint()?;
         let mut link = UsbLive {
             file,
             deadline,
@@ -121,7 +121,7 @@ pub fn live(d: Device, plan: live::Plan) -> Result<Option<live::Outcome>, String
             sent: 0,
             verbose: !plan.waits_for_enter(),
         };
-        live::run(&mut link, &plan, &mut paint)
+        live::run(&mut link, &plan, paint)
     })
 }
 

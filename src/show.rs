@@ -235,12 +235,12 @@ mod sources {
                 .elapsed()
                 .map_or(1, |t| t.subsec_nanos());
             Self {
-                control,
                 mixer: Mixer::new(seed),
                 start: Instant::now(),
                 levels,
                 cover: None,
-                typing: may_listen.then(Listener::start),
+                typing: may_listen.then(|| Listener::start(Arc::clone(&control))),
+                control,
             }
         }
 
@@ -271,8 +271,9 @@ mod sources {
                     Ok(event) => self.mixer.key(event.slot, event.down, now),
                     Err(e) => {
                         console::line(format_args!("\nSin luz al pulsar teclas. {e}"));
-                        self.control
-                            .tell(format!("Las teclas no se iluminarán. {e}"));
+                        self.control.update(|s| {
+                            s.message = Some(format!("Las teclas no se iluminarán. {e}"));
+                        });
                     }
                 }
             }
