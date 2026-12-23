@@ -1,13 +1,12 @@
-//! Solo enumeración PnP y análisis de las capacidades que Windows ya conoce.
-//! No solicita permisos de lectura/escritura, cadenas USB ni informes HID.
-use crate::device::{Channel, Device, Reports};
+//! Enumeración PnP pasiva y apertura separada del destino autorizado.
+use crate::device::{Channel, Device, Reports, Route};
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null;
 use windows_sys::Win32::Devices::{
     DeviceAndDriverInstallation::*, HumanInterfaceDevice::*, Properties::*,
 };
-use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
@@ -181,12 +180,28 @@ impl Preparsed {
 }
 
 fn inspect(path: &[u16], channel: Channel) -> io::Result<Device> {
-    // SAFETY: ruta PnP terminada en NUL. Acceso deseado = 0, uso compartido.
+    let handle = open(path, 0)?;
+    descriptor(&handle, path, channel)
+}
+
+fn open(path: &[u16], access: u32) -> io::Result<OwnedHandle> {
+    if path.len() < 2 || path.last() != Some(&0) || path[..path.len() - 1].contains(&0) {
+        return Err(io::Error::other("Ruta de dispositivo inválida."));
+    }
+    // La inspección pasiva comparte lectura y escritura. En una consulta real
+    // rechazamos otros lectores o escritores en esta colección de fabricante, sin reservar
+    // el teclado ni interferir con sus demás colecciones.
+    let share = if access == 0 {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    } else {
+        0
+    };
+    // SAFETY: ruta PnP terminada en NUL. E/S síncrona.
     let raw = unsafe {
         CreateFileW(
             path.as_ptr(),
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            access,
+            share,
             null(),
             OPEN_EXISTING,
             0,
@@ -197,7 +212,33 @@ fn inspect(path: &[u16], channel: Channel) -> io::Result<Device> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: CreateFileW transfirió un handle válido que se cerrará al salir.
-    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+}
+
+// Volver a validar el propio handle que se va a usar. No abrir por VID/PID.
+pub fn open_verified(d: &Device, route: Route) -> io::Result<std::fs::File> {
+    crate::device::select(std::slice::from_ref(d), route).map_err(io::Error::other)?;
+    let handle = open(&d.path, GENERIC_READ | GENERIC_WRITE)?;
+    let mut attr = HIDD_ATTRIBUTES {
+        Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: handle vivo y estructura de tamaño conocido.
+    if !unsafe { HidD_GetAttributes(handle.as_raw_handle(), &mut attr) } {
+        return Err(io::Error::last_os_error());
+    }
+    if (attr.VendorID, attr.ProductID, attr.VersionNumber) != route.attributes()
+        || candidate(&d.path)? != Some(d.channel)
+        || descriptor(&handle, &d.path, d.channel)? != *d
+    {
+        return Err(io::Error::other(
+            "Identidad USB, revisión o descriptor inesperado. Sin envío.",
+        ));
+    }
+    Ok(handle.into())
+}
+
+fn descriptor(handle: &OwnedHandle, path: &[u16], channel: Channel) -> io::Result<Device> {
     let mut data = 0;
     // SAFETY: handle vivo y puntero de salida válido.
     if !unsafe { HidD_GetPreparsedData(handle.as_raw_handle(), &mut data) } {
@@ -214,6 +255,7 @@ fn inspect(path: &[u16], channel: Channel) -> io::Result<Device> {
         return Err(io::Error::other("El descriptor HID no coincide con PnP"));
     }
     Ok(Device {
+        path: path.to_vec(),
         channel,
         input: parsed.reports(
             HidP_Input,

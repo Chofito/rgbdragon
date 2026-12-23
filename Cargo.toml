@@ -1,9 +1,9 @@
 [package]
 name = "chofikeyboard"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
-description = "Inspección pasiva del Redragon UCAL K673 PRO en Windows"
+description = "Inventario e identificación HID del Redragon UCAL K673 PRO en Windows"
 publish = false
 
 [target.'cfg(windows)'.dependencies]
@@ -13,4 +13,6 @@ windows-sys = { version = "0.60.2", features = [
     "Win32_Devices_Properties",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
 ] }

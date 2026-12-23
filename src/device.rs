@@ -1,4 +1,4 @@
-//! Identificación conservadora. Una coincidencia solo autoriza mostrar metadatos.
+//! Identificación conservadora de colecciones. Sin selección automática entre transportes.
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,8 +65,10 @@ impl fmt::Display for Reports {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Device {
+    // Ruta UTF-16 devuelta por CM, con NUL. No se imprime ni se acepta por CLI.
+    pub path: Vec<u16>,
     pub channel: Channel,
     pub input: Reports,
     pub output: Reports,
@@ -84,21 +86,47 @@ impl fmt::Display for Device {
     }
 }
 
-/// Nunca seleccionar el primero de varios receptores o usar el cable como sustituto.
-pub fn receiver(devices: &[Device]) -> Result<&Device, &'static str> {
-    let mut candidates = devices.iter().filter(|d| d.channel == Channel::Receiver);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Radio,
+    Usb,
+}
+
+impl Route {
+    pub fn attributes(self) -> (u16, u16, u16) {
+        match self {
+            Self::Radio => (0x3554, 0xfa09, 0x0102),
+            Self::Usb => (0x258a, 0x010c, 0x2001),
+        }
+    }
+
+    fn channel(self) -> Channel {
+        match self {
+            Self::Radio => Channel::Receiver,
+            Self::Usb => Channel::Usb06,
+        }
+    }
+}
+
+/// No usar el primero de varios dispositivos ni cambiar de transporte.
+pub fn select(devices: &[Device], route: Route) -> Result<&Device, &'static str> {
+    let mut candidates = devices.iter().filter(|d| d.channel == route.channel());
     let d = candidates
         .next()
-        .ok_or("Sin receptor con la colección esperada (3554:FA09 MI_01 COL01).")?;
+        .ok_or("No se encontró la colección de fabricante solicitada.")?;
     if candidates.next().is_some() {
-        return Err("Hay varios receptores candidatos. No se seleccionó ninguno.");
+        return Err("Hay varios candidatos. No se seleccionó ninguno.");
     }
-    let expected = Reports {
-        bytes: 20,
-        ids: vec![0x13],
+    let report = |bytes, id| Reports {
+        bytes,
+        ids: vec![id],
     };
-    if d.input != expected || d.output != expected || d.feature != Reports::default() {
-        return Err("Los informes del receptor difieren de la referencia.");
+    let (input, output, feature) = match route {
+        Route::Radio => (report(20, 0x13), report(20, 0x13), Reports::default()),
+        Route::Usb => (report(8, 6), Reports::default(), report(520, 6)),
+    };
+    if d.input != input || d.output != output || d.feature != feature {
+        return Err("El descriptor difiere del observado en la investigación.");
     }
     Ok(d)
 }
@@ -106,6 +134,9 @@ pub fn receiver(devices: &[Device]) -> Result<&Device, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn receiver(devices: &[Device]) -> Result<&Device, &'static str> {
+        select(devices, Route::Radio)
+    }
 
     fn simulated() -> Device {
         let io = Reports {
@@ -113,11 +144,38 @@ mod tests {
             ids: vec![0x13],
         };
         Device {
+            path: vec![],
             channel: Channel::Receiver,
             input: io.clone(),
             output: io,
             feature: Reports::default(),
         }
+    }
+
+    #[test]
+    fn usb_requires_one_matching_feature_collection() {
+        let usb = Device {
+            path: vec![],
+            channel: Channel::Usb06,
+            input: Reports {
+                bytes: 8,
+                ids: vec![6],
+            },
+            output: Reports::default(),
+            feature: Reports {
+                bytes: 520,
+                ids: vec![6],
+            },
+        };
+        assert!(select(&[simulated(), usb.clone()], Route::Usb).is_ok());
+        assert!(select(&[usb.clone(), usb.clone()], Route::Usb).is_err());
+        assert!(select(&[simulated()], Route::Usb).is_err());
+        let mut bad = usb.clone();
+        bad.feature.bytes = 519;
+        assert!(select(&[bad], Route::Usb).is_err());
+        let mut bad = usb;
+        bad.channel = Channel::Usb05;
+        assert!(select(&[bad], Route::Usb).is_err());
     }
 
     #[test]

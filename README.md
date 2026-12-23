@@ -1,8 +1,10 @@
 # chofikeyboard
 
-CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe de la Fase 1](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
+CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
 
-**Esta versión solo inspecciona descriptores y simula colores en memoria.** No puede enviar informes HID, cambiar el color real, leer el perfil, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir la aplicación de Redragon. No requiere Python ni una interfaz gráfica.
+**La versión 0.2 puede enviar consultas de identificación con consentimiento explícito.** Los colores siguen siendo simulaciones. La CLI no puede leer ni guardar perfiles, cambiar la iluminación, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
+
+En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El modo Live de la variante `0x73` no se ha probado en este equipo.
 
 ## Uso en PowerShell
 
@@ -11,6 +13,8 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 ```powershell
 .\target\release\chofikeyboard.exe devices
 .\target\release\chofikeyboard.exe info
+.\target\release\chofikeyboard.exe identify usb --dry-run
+.\target\release\chofikeyboard.exe identify 2.4g --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run --live
 ```
@@ -22,7 +26,26 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 | `color … --dry-run` | Simula pasar de Rainbow a Steady en un perfil ficticio y muestra los bytes que cambiarían. |
 | `color … --dry-run --live` | Calcula un cuadro RGB temporal USB hipotético para la variante `0x73`. No transmite, no consulta el perfil y no escucha música. |
 
-En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. Sin `--dry-run` se rechaza cualquier comando de color. No hay opción para habilitar escrituras. La simulación funciona incluso sin teclado.
+En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. Sin `--dry-run` se rechaza cualquier comando de color. La simulación funciona incluso sin teclado.
+
+## Identificación por conexión
+
+Elige una sola ruta. `probe` e `identify` simulan por defecto, sin abrir dispositivos. Agregar `--confirm` autoriza exclusivamente la operación indicada en esa invocación. Antes de una consulta activa, cierra cualquier otro programa que controle el teclado. No cambies la conexión durante la consulta.
+
+| Operación solicitada | Comportamiento con `--confirm` |
+| --- | --- |
+| `probe usb` | Comprueba el descriptor USB local sin enviar informes. No se conoce una consulta de enlace por cable equivalente al comando de radio. |
+| `identify usb` | Solicita la firma con un Feature de 520 bytes y lee la respuesta. Es una operación activa aunque su finalidad sea consultar. |
+| `probe 2.4g` | Pregunta una vez por el estado de enlace al receptor. |
+| `identify 2.4g` | Comprueba el enlace en la misma sesión. Si está activo, espera un segundo y pide la firma. No es necesario ejecutar `probe` antes. |
+
+Por ejemplo, `cargo run --release -- identify usb --confirm` ejecuta la consulta real por cable. Para identificar por radio, con el teclado ya enlazado al receptor, la invocación independiente es `cargo run --release -- identify 2.4g --confirm`.
+
+La CLI exige una sola colección candidata y las características observadas en este equipo. Al abrirla verifica de nuevo VID, PID, revisión USB y capacidades. Las revisiones permitidas son `2001` para el cable y `0102` para el receptor. No sustituye un transporte por otro ni repite envíos. Ante una respuesta inesperada, guarda el diagnóstico y revisa el motivo antes de volver a consultar.
+
+Las consultas activas tienen tres segundos de plazo y hasta 250 ms adicionales para cancelar E/S pendiente. La CLI usa un mutex local y abre sin compartir únicamente la colección de fabricante elegida durante la consulta. Las colecciones de escritura de texto, ratón y controles multimedia permanecen fuera de la operación. Si Windows informa de una infracción de uso compartido, no se envía nada.
+
+La consola muestra los informes de diagnóstico por stderr. En USB se resume el relleno del envío y se muestran solo los 14 primeros bytes de respuesta. La CLI no guarda archivos de registro automáticamente. Una firma coincidente no prueba que sea seguro escribir RGB.
 
 ## Compilar y probar
 
@@ -54,10 +77,12 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/main.rs](src/main.rs) interpreta los argumentos y separa simulación e inspección.
 - [src/device.rs](src/device.rs) define las identidades candidatas y las reglas de selección.
 - [src/windows.rs](src/windows.rs) enumera dispositivos presentes con Configuration Manager y analiza descriptores con el parser HID de Windows.
+- [src/protocol.rs](src/protocol.rs) valida las tres consultas cerradas y sus respuestas, con pruebas simuladas.
+- [src/transport.rs](src/transport.rs) ejecuta el intercambio autorizado en la colección elegida y limita el tiempo de espera.
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
 - [tests/protocol_evidence.rs](tests/protocol_evidence.rs) reproduce los límites de la evidencia sobre integridad y fragmentación.
 
-La aplicación no admite comandos arbitrarios. Un futuro transporte activo requerirá una etapa independiente y autorización del propietario.
+La aplicación no admite comandos arbitrarios. Una futura prueba real de iluminación requerirá autorización independiente del propietario.
 
 ## Licencia y atribución
 

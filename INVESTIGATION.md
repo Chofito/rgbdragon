@@ -1,8 +1,10 @@
 # Investigación del Redragon UCAL K673 PRO en Windows
 
-**Fase 1 · 23 de diciembre de 2026 · Windows 11 Pro x64, compilación 26300**
+**Windows 11 Pro x64, compilación 26300 · 23 de diciembre de 2026**
 
-## Dictamen
+**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. Las consultas de identidad funcionan en esta unidad. No se ha validado la configuración RGB. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta las consultas de la versión 0.2.
+
+## Dictamen de la Fase 1
 
 El port a Rust es viable para detectar el receptor y analizar sus capacidades. **El receptor conectado coincide con el transporte de A7ALABS.** Es razonable preparar una prueba de color de 2.4 GHz. Aún se desconoce la identidad devuelta por el teclado, si está enlazado en este momento y cómo verifica los bloques completos. No se ha cambiado el color real.
 
@@ -183,3 +185,47 @@ Get-PnpDevice -PresentOnly |
 ```
 
 Se ejecutaron la compilación optimizada, `cargo fmt --check`, Clippy con avisos como errores y 11 pruebas sin dispositivo. Se probaron `devices` e `info` en Windows con cable y receptor, ambas simulaciones en RAM y el rechazo de comandos de aplicación. Las revisiones de Gemini Neon Extra y Claude Opus 5.6 High se limitaron al texto suministrado y señalaron la ambigüedad del dispositivo, las consultas activas y el riesgo de estados parciales. Las comprobaciones de esta fase no equivalen a una prueba funcional de color.
+
+## Fase 2A
+
+### Alcance y transporte
+
+El propietario autorizó la identificación por las dos conexiones. Se mantienen fuera de alcance la configuración, la iluminación real, la matriz, el emparejamiento y el firmware. Las operaciones se seleccionan explícitamente por transporte. La presencia por USB puede comprobarse sin enviar comandos. No se ha documentado un equivalente USB del estado del receptor.
+
+- **Cable.** Se aisló la operación de identidad documentada por [Nicx-ARG](https://github.com/Nicx-ARG/k673-tray/blob/9d343f75470cf76a41299674dd0db4ca073e7364/src/proto.rs) y [Steammaker212](https://github.com/Steammaker212/signalrgb-redragon-k673rgb-pro/blob/b69be69acacdf5b06447a065d19beac2211fcbce/Redragon_K673RGB_Pro_Controller.js). Se usa exclusivamente `MI_01 COL06` con un Feature de 520 bytes, ID 06. La petición tiene ocho bytes `06 82 01 00 01 00 06 00` y 512 ceros. Después de 50 ms se pide una sola respuesta de ID 06. Se exige la cabecera completa reflejada y una firma de seis bytes desde el índice 8. [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) y [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) reciben el tamaño declarado en el descriptor. GetFeature indica éxito o error, sin entregar un contador independiente de bytes transferidos. La firma debe aparecer en un búfer nuevo.
+- **Radio.** Siguiendo [A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/blob/86ff84757449a07c5f917116f9f451380caf862e/Sources/K673Kit/Keyboard.swift#L261-L276), el Output 07 consulta el enlace y el 05 consulta la identidad. Son informes de ID 13, de 20 bytes, con sumas respectivas 1B y 19. En modo `identify` solo se autoriza el segundo envío tras una respuesta de estado válida con enlace en esa misma sesión. Se lee por la misma colección y se omiten notificaciones ajenas conocidas dentro de un límite de ocho lecturas por solicitud. No existe un identificador de transacción que permita distinguir con certeza una notificación espontánea de estado idéntica a la respuesta. Se verifica integridad de los informes solicitados y se rechaza la identidad si difiere del formato de 10 bytes de datos de la captura pública.
+- **Windows.** Se conservó la API HID nativa mediante `windows-sys` para inspeccionar y usar el mismo handle sin enumerar otras colecciones en un backend adicional. El transporte usa E/S síncrona para [Output e Input](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/sending-hid-reports) y funciones HidD para Feature. Cada sesión limita la espera a tres segundos. Al agotar el plazo se solicita [cancelación de la E/S del hilo privado](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelsynchronousio). La cancelación no garantiza que una petición ya enviada no haya llegado al dispositivo.
+- **Protecciones.** Se selecciona una única ruta por VID, PID, interfaz, colección y uso. Al reabrir se comprueban esos datos, revisión, tipo, tamaños e ID de los informes. Solo la colección de fabricante elegida se abre sin compartir durante la consulta activa. La inspección pasiva sigue compartiendo lectura y escritura. Un mutex coordina instancias de esta CLI en la misma sesión de Windows. El hilo privado conserva los recursos y comprueba la cancelación antes de cada operación de informes. El cierre admite hasta 250 ms adicionales de espera tras agotar el plazo. No hay reintentos automáticos ni cambio de transporte. Las trazas no incluyen rutas de instancia ni el resto del búfer Feature.
+
+### Resultados en la unidad del propietario
+
+Se verificó que el servicio de OpenRGB estuviera detenido y que no quedaran procesos visibles del instalador ni del configurador de Redragon. Las pruebas reales se ejecutaron de una en una, fuera del conjunto de pruebas automatizadas.
+
+**USB por cable, identificación confirmada.** Un único intercambio en `258A:010C MI_01 COL06` devolvió los siguientes 14 bytes iniciales. El resto de la memoria de respuesta no se registró.
+
+```text
+TX  06 82 01 00 01 00 06 00  (+ 512 ceros)
+RX  06 82 01 00 01 00 06 00  03 00 00 00 00 BA
+```
+
+La cabecera coincide byte por byte. La firma de la unidad es `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de las configuraciones locales y concuerda con la caché. Identifica la variante de protocolo sin determinar cómo se comercializó la unidad. No se consultó la versión de firmware por cable. El ejemplo Live para `0x73` sigue siendo una simulación de otra variante. La implementación para BA que se estudió altera ajustes antes de transmitir. No se probó esa operación.
+
+**Receptor de 2.4 GHz, enlace e identidad confirmados.** El propietario verificó que escribía en modo 2.4 GHz. La primera ejecución obtuvo respuesta positiva de estado. Tras una pausa de 80 ms se solicitó la identidad y se agotó el plazo de tres segundos sin recibir la respuesta esperada. La CLI solicitó cancelar la E/S y salió sin reenvío. El propietario autorizó una segunda ejecución manual con una pausa de un segundo entre solicitudes. En esta segunda ejecución Windows completó ambas salidas y recibimos ambas respuestas.
+
+```text
+TX  13 07 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1B
+RX  13 07 01 00 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 1D
+
+TX  13 05 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 19
+RX  13 05 01 00 0A 03 00 00 00 00 BA 00 00 10 00 00 00 00 00 F0
+```
+
+La respuesta 07 declaró un byte con valor 01. La versión 0.2 restringe ahora el estado a un byte de valor 00 o 01. Un estado diferente detiene la secuencia. La respuesta 05 declaró diez bytes de datos y coincidió exactamente con la [captura independiente](https://github.com/mmaatteusz/redragon-k673-pro-protocol/blob/5875b97c0433a70697eb6c0590544ff0682cfb44/captures/battery-session.csv). Los bytes 5 a 10 coinciden con la firma USB. Los bytes 13 y 14 son `10 00`, que [A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/blob/86ff84757449a07c5f917116f9f451380caf862e/Sources/K673Kit/Keyboard.swift#L273-L276) muestra como `1000`. Su significado exacto y la versión comercial del firmware siguen sin confirmar.
+
+Un éxito con la pausa larga no demuestra que la pausa corta causara el primer fallo ni determina el intervalo mínimo. La CLI conserva un segundo de separación sin reenvíos automáticos. Los cuatro informes de la segunda ejecución tienen `p[18] = 0` y sumas válidas. La discrepancia para fragmentos completos de configuración sigue abierta.
+
+### Verificación y límites
+
+Las tramas anteriores se registraron en la aplicación, no en una captura física del bus. Los [ensayos de protocolo](src/protocol.rs) reproducen el enlace activo, las dos respuestas de identidad y el primer tiempo agotado. El ensayo USB rellena con ceros los bytes no registrados. Los ensayos no abren dispositivos. Las revisiones textuales de Neon Extra y Opus 5.6 High precedieron a las consultas. Se reforzó el aislamiento de la colección y se añadió cancelación con comprobación de plazo antes de cada envío y lectura.
+
+No se solicitó ni se escribió el perfil, la paleta, los píxeles, la matriz, las macros ni el firmware. El siguiente hito sería una lectura controlada del perfil BA y la comprobación de que se puede respaldar íntegramente, con autorización aparte. No se deduce de la firma común que sean intercambiables los comandos entre cable y radio ni que el modo Música sea temporal.
