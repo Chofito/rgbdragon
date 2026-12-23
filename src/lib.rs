@@ -2,6 +2,7 @@
 //! `engine` es la entrada de la interfaz gráfica. El resto se comparte con la CLI.
 pub mod audio;
 pub mod backup;
+pub mod console;
 pub mod control;
 pub mod cover;
 pub mod device;

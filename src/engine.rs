@@ -1,7 +1,10 @@
 //! Enciende y apaga las luces en segundo plano. Ninguna función bloquea la interfaz,
 //! salvo `finish`.
 use crate::control::{Control, Mode, Phase, Settings, Status};
+use crate::lighting::Pixels;
+use crate::show::Demo;
 use serde_json::{Value, json};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -10,8 +13,16 @@ use std::{env, fs};
 
 type Session = fn(&Arc<Control>) -> Result<(), String>;
 
+/// Un color por índice de luz. Las posiciones están en `keys::CAPS`.
+pub struct Preview {
+    pub lights: Pixels,
+    /// Es lo que muestra el teclado, no una muestra.
+    pub live: bool,
+}
+
 pub struct Engine {
     control: Arc<Control>,
+    demo: Demo,
     session: Session,
     worker: Option<JoinHandle<()>>,
     file: Option<PathBuf>,
@@ -28,6 +39,7 @@ impl Engine {
         let settings = file.as_deref().map(load).unwrap_or_default();
         Self {
             control: Arc::new(Control::new(settings)),
+            demo: Demo::default(),
             session,
             worker: None,
             file,
@@ -38,6 +50,7 @@ impl Engine {
     pub fn simulated() -> Self {
         Self {
             control: Arc::default(),
+            demo: Demo::default(),
             session: rehearsal,
             worker: None,
             file: None,
@@ -55,30 +68,43 @@ impl Engine {
             && let Err(e) = save(file, settings)
         {
             self.control
-                .update(|s| s.message = Some(format!("No se pudieron guardar los ajustes. {e}")));
+                .tell(format!("No se pudieron guardar los ajustes. {e}"));
         }
     }
 
     pub fn status(&self) -> Status {
-        // Un fallo interno no debe dejar la interfaz esperando para siempre.
-        if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
-            && self.control.status().phase != Phase::Off
-        {
-            self.control
-                .end(Some("Las luces se detuvieron por un error interno.".into()));
-        }
         self.control.status()
     }
 
+    /// Los colores del teclado para dibujarlo. Con las luces encendidas son los del último
+    /// cuadro enviado. Si no, una muestra del efecto elegido con música inventada.
+    pub fn preview(&mut self) -> Preview {
+        match self.control.lights() {
+            Some(lights) => Preview { lights, live: true },
+            None => Preview {
+                lights: self.demo.frame(self.settings()),
+                live: false,
+            },
+        }
+    }
+
     pub fn turn_on(&mut self) {
-        if !self.control.begin() {
+        if self.status().phase != Phase::Off {
             return;
         }
-        let control = Arc::clone(&self.control);
+        // Estado nuevo en cada sesión, por si un hilo de la anterior quedó atascado.
+        let control = Arc::new(Control::new(self.settings()));
+        control.begin();
+        self.control = Arc::clone(&control);
         let session = self.session;
         self.worker = Some(thread::spawn(move || {
-            let message = session(&control).err();
-            control.end(message);
+            // Un fallo interno no debe dejar la interfaz esperando para siempre.
+            let result = catch_unwind(AssertUnwindSafe(|| session(&control)));
+            control.set_lights(None);
+            control.end(match result {
+                Ok(result) => result.err(),
+                Err(_) => Some("Las luces se detuvieron por un error interno.".into()),
+            });
         }));
     }
 
@@ -113,10 +139,10 @@ fn session(control: &Arc<Control>) -> Result<(), String> {
     })?;
     let plan = live::Plan::app(Arc::clone(control));
     match transport::live(keyboard.clone(), plan) {
-        Ok(outcome) if outcome.clean() => Ok(()),
-        Ok(outcome) => Err(outcome.problem()),
-        // Apagar antes del primer color no es un problema.
-        Err(_) if control.stop_requested() => Ok(()),
+        // Sin resultado, se apagó antes del primer color.
+        Ok(None) => Ok(()),
+        Ok(Some(outcome)) if outcome.clean() => Ok(()),
+        Ok(Some(outcome)) => Err(outcome.problem()),
         Err(e) => Err(e),
     }
 }
@@ -135,16 +161,22 @@ fn rehearsal(control: &Arc<Control>) -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    control.set_phase(Phase::On);
+    if !control.start() {
+        return Ok(());
+    }
     #[cfg(windows)]
     let mut sources = crate::show::Sources::start(Arc::clone(control), false);
-    while !control.stop_requested() {
+    let mut frame = || {
         #[cfg(windows)]
-        sources.frame();
+        control.set_lights(Some(sources.frame().0));
         thread::sleep(Duration::from_millis(100));
+    };
+    while !control.stop_requested() {
+        frame();
     }
-    control.set_phase(Phase::Stopping);
-    thread::sleep(Duration::from_secs(9));
+    (0..20).for_each(|_| frame());
+    control.set_lights(None);
+    thread::sleep(Duration::from_secs(7));
     Ok(())
 }
 
@@ -212,5 +244,26 @@ mod tests {
         assert_eq!(engine.status(), Status::default());
         engine.finish();
         assert_eq!(engine.status().phase, Phase::Off);
+    }
+
+    #[test]
+    fn a_failed_session_always_reports_why() {
+        let run = |session: Session| {
+            let mut engine = Engine {
+                session,
+                ..Engine::simulated()
+            };
+            engine.turn_on();
+            engine.finish();
+            engine.status()
+        };
+        // También cuando ya se había pedido apagar.
+        let failed = run(|control| {
+            control.request_stop();
+            Err("plazo agotado".into())
+        });
+        assert_eq!(failed.phase, Phase::Off);
+        assert_eq!(failed.message.as_deref(), Some("plazo agotado"));
+        assert_eq!(run(|_| Ok(())), Status::default());
     }
 }

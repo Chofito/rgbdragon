@@ -2,6 +2,7 @@
 //! Cabecera y orden RGB contrastados con Steammaker212 y Nicx-ARG, véase INVESTIGATION.md.
 //! Este módulo no contiene ninguna operación que escriba el perfil.
 use crate::audio;
+use crate::console;
 use crate::control::{Control, Phase};
 use crate::device::Route;
 use crate::lighting::{self, Pixels};
@@ -179,7 +180,9 @@ impl Plan {
                         Err(_) => "sin salida de audio      ".into(),
                     };
                     let [r, g, b] = last;
-                    eprint!("\r  {status}  #{r:02X}{g:02X}{b:02X}  Enter para terminar ");
+                    console::write(format_args!(
+                        "\r  {status}  #{r:02X}{g:02X}{b:02X}  Enter para terminar "
+                    ));
                     Ok([last; 96])
                 }))
             }
@@ -188,7 +191,7 @@ impl Plan {
                 let mut sources = show::Sources::start(Arc::clone(&self.control), true);
                 Ok(Box::new(move || {
                     let (pixels, status) = sources.frame();
-                    eprint!("\r  {status}  Enter para terminar ");
+                    console::write(format_args!("\r  {status}  Enter para terminar "));
                     Ok(pixels)
                 }))
             }
@@ -297,7 +300,7 @@ fn stream(
             None if control.stop_requested() => {
                 stopping = Some(link.clock());
                 control.set_phase(Phase::Stopping);
-                eprintln!("\nTerminando. Suelta el teclado y la rueda.");
+                console::line(format_args!("\nTerminando. Suelta el teclado y la rueda."));
             }
             _ => (),
         }
@@ -314,6 +317,7 @@ fn stream(
         if let Err(e) = link.show(&Frame::new(colors)) {
             return (frames, Some(e));
         }
+        control.set_lights(Some(colors));
         frames += 1;
         let spent = link.clock().saturating_sub(before);
         if let Err(e) = link.pause(gap(spent)) {
@@ -324,7 +328,12 @@ fn stream(
 }
 
 /// Identidad BA, perfil igual al respaldo, cuadros y relectura. Todo en la misma sesión.
-pub fn run(link: &mut impl Link, plan: &Plan, paint: &mut Paint) -> Result<Outcome, String> {
+/// `None` si se pidió parar antes del primer cuadro. Cualquier otro final sin color es un error.
+pub fn run(
+    link: &mut impl Link,
+    plan: &Plan,
+    paint: &mut Paint,
+) -> Result<Option<Outcome>, String> {
     let before = read(link).map_err(|e| format!("{e} Sin enviar color."))?;
     if let Some(expected) = &plan.expected {
         let differences = expected.differences(&before);
@@ -335,26 +344,29 @@ pub fn run(link: &mut impl Link, plan: &Plan, paint: &mut Paint) -> Result<Outco
         }
     }
     link.pause(SETTLE)?;
-    if plan.control.stop_requested() {
-        return Err("Detenido antes de empezar. Sin enviar color.".into());
+    if !plan.control.start() {
+        return Ok(None);
     }
-    plan.control.set_phase(Phase::On);
     let start = link.clock();
     let (frames, stopped) = stream(link, plan.limits, &plan.control, paint);
     plan.control.set_phase(Phase::Stopping);
+    plan.control.set_lights(None);
     let elapsed = link.clock().saturating_sub(start);
-    eprintln!("\nFin del color. {} s sin consultas.", QUIET.as_secs());
+    console::line(format_args!(
+        "\nFin del color. {} s sin consultas.",
+        QUIET.as_secs()
+    ));
     // Dejar que vuelva su efecto y releer, también tras un envío fallido.
     let changes = link
         .pause(QUIET)
         .and_then(|()| read(link))
         .map(|after| before.differences(&after));
-    Ok(Outcome {
+    Ok(Some(Outcome {
         frames,
         elapsed,
         stopped,
         changes,
-    })
+    }))
 }
 
 /// Construye el cuadro en RAM, sin abrir dispositivos.
@@ -404,7 +416,7 @@ mod tests {
 
     fn run_color(link: &mut Fake) -> Result<Outcome, String> {
         let plan = plan();
-        run(link, &plan, &mut plan.paint()?)
+        run(link, &plan, &mut plan.paint()?).map(Option::unwrap)
     }
 
     struct Fake {
@@ -552,7 +564,7 @@ mod tests {
             step += 0.01;
             Ok([audio::gradient(step); 96])
         });
-        let outcome = run(&mut link, &plan, &mut rising).unwrap();
+        let outcome = run(&mut link, &plan, &mut rising).unwrap().unwrap();
         assert!(outcome.clean());
         // Sin Enter termina por tiempo a los 30 minutos.
         assert_eq!(outcome.frames, 18_000);
@@ -562,7 +574,7 @@ mod tests {
         // Con Enter siguen los cuadros 2 s, y después silencio antes de releer.
         let mut link = Fake::new(&[4, 4]);
         link.stop_at = Some((SETTLE + Duration::from_secs(4), Arc::clone(plan.control())));
-        let outcome = run(&mut link, &plan, &mut rising).unwrap();
+        let outcome = run(&mut link, &plan, &mut rising).unwrap().unwrap();
         assert!(outcome.clean());
         assert_eq!(outcome.elapsed, Duration::from_secs(4) + RELEASE);
         assert_eq!(outcome.frames, 60);
@@ -575,14 +587,14 @@ mod tests {
             SETTLE + Duration::from_secs(7200),
             Arc::clone(endless.control()),
         ));
-        let outcome = run(&mut link, &endless, &mut rising).unwrap();
+        let outcome = run(&mut link, &endless, &mut rising).unwrap().unwrap();
         assert!(outcome.clean());
         assert_eq!(outcome.elapsed, Duration::from_secs(7200) + RELEASE);
 
         // Enter anticipado o consola sin entrada.
         let mut link = Fake::new(&[4, 4]);
         assert!(plan.control().stop_requested());
-        assert!(run(&mut link, &plan, &mut rising).is_err());
+        assert_eq!(run(&mut link, &plan, &mut rising), Ok(None));
         assert_eq!(link.log, ["id", "perfil"]);
 
         let mut link = Fake::new(&[4, 4]);
@@ -595,7 +607,7 @@ mod tests {
                 Ok([RGB; 96])
             }
         });
-        let outcome = run(&mut link, &audio_plan(), &mut broken).unwrap();
+        let outcome = run(&mut link, &audio_plan(), &mut broken).unwrap().unwrap();
         assert_eq!(outcome.frames, 5);
         assert!(!outcome.clean());
         assert_eq!(outcome.changes, Ok(vec![]));
@@ -611,7 +623,7 @@ mod tests {
         let mut link = Fake::new(&[9, 9]);
         link.stop_at = Some((SETTLE + PERIOD * 5, Arc::clone(&control)));
         assert!(control.begin());
-        let outcome = run(&mut link, &plan, &mut fixed).unwrap();
+        let outcome = run(&mut link, &plan, &mut fixed).unwrap().unwrap();
         assert!(outcome.clean());
         assert_eq!(control.status().phase, Phase::Stopping);
 
@@ -619,7 +631,7 @@ mod tests {
         link.stop_at = Some((SETTLE + PERIOD * 5, Arc::clone(&control)));
         control.end(None);
         assert!(control.begin());
-        let outcome = run(&mut link, &plan, &mut fixed).unwrap();
+        let outcome = run(&mut link, &plan, &mut fixed).unwrap().unwrap();
         assert!(!outcome.clean());
         assert!(outcome.problem().contains("cambió"));
 

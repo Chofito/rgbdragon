@@ -109,6 +109,119 @@ pub const KEYS: [Key; 82] = [
     key(95, 0xe04d, 15, 5), // Right
 ];
 
+/// Forma y sitio de cada tecla, para dibujar el teclado. La unidad es el ancho de una tecla
+/// normal, con el origen en la esquina superior izquierda de Esc. Sale de fotos de la unidad
+/// probada, con distribución de Estados Unidos.
+pub struct Cap {
+    /// Su color es `lights[slot]`.
+    pub slot: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub label: &'static str,
+}
+
+const fn cap(slot: usize, x: f32, y: f32, width: f32, label: &'static str) -> Cap {
+    Cap {
+        slot,
+        x,
+        y,
+        width,
+        label,
+    }
+}
+
+/// Ancho y alto totales de `CAPS` y `KNOB`.
+pub const BOARD: (f32, f32) = (16.5, 6.32);
+/// La rueda. Su luz es un anillo.
+pub const KNOB: Cap = cap(90, 15.5, 0.0, 1.0, "");
+
+/// Todas las teclas, sin la rueda. Miden 1 de alto.
+#[rustfmt::skip]
+pub const CAPS: [Cap; 81] = [
+    cap(0, 0.0, 0.0, 1.0, "Esc"),
+    cap(12, 2.0, 0.0, 1.0, "F1"),
+    cap(18, 3.0, 0.0, 1.0, "F2"),
+    cap(24, 4.0, 0.0, 1.0, "F3"),
+    cap(30, 5.0, 0.0, 1.0, "F4"),
+    cap(36, 6.5, 0.0, 1.0, "F5"),
+    cap(42, 7.5, 0.0, 1.0, "F6"),
+    cap(48, 8.5, 0.0, 1.0, "F7"),
+    cap(54, 9.5, 0.0, 1.0, "F8"),
+    cap(60, 11.0, 0.0, 1.0, "F9"),
+    cap(66, 12.0, 0.0, 1.0, "F10"),
+    cap(72, 13.0, 0.0, 1.0, "F11"),
+    cap(78, 14.0, 0.0, 1.0, "F12"),
+    cap(1, 0.0, 1.2, 1.0, "` ~"),
+    cap(7, 1.0, 1.2, 1.0, "1 !"),
+    cap(13, 2.0, 1.2, 1.0, "2 @"),
+    cap(19, 3.0, 1.2, 1.0, "3 #"),
+    cap(25, 4.0, 1.2, 1.0, "4 $"),
+    cap(31, 5.0, 1.2, 1.0, "5 %"),
+    cap(37, 6.0, 1.2, 1.0, "6 ^"),
+    cap(43, 7.0, 1.2, 1.0, "7 &"),
+    cap(49, 8.0, 1.2, 1.0, "8 *"),
+    cap(55, 9.0, 1.2, 1.0, "9 ("),
+    cap(61, 10.0, 1.2, 1.0, "0 )"),
+    cap(67, 11.0, 1.2, 1.0, "- _"),
+    cap(73, 12.0, 1.2, 1.0, "= +"),
+    cap(79, 13.0, 1.2, 2.0, "←"),
+    cap(91, 15.5, 1.2, 1.0, "Ins"),
+    cap(2, 0.0, 2.2, 1.5, "Tab"),
+    cap(8, 1.5, 2.2, 1.0, "Q"),
+    cap(14, 2.5, 2.2, 1.0, "W"),
+    cap(20, 3.5, 2.2, 1.0, "E"),
+    cap(26, 4.5, 2.2, 1.0, "R"),
+    cap(32, 5.5, 2.2, 1.0, "T"),
+    cap(38, 6.5, 2.2, 1.0, "Y"),
+    cap(44, 7.5, 2.2, 1.0, "U"),
+    cap(50, 8.5, 2.2, 1.0, "I"),
+    cap(56, 9.5, 2.2, 1.0, "O"),
+    cap(62, 10.5, 2.2, 1.0, "P"),
+    cap(68, 11.5, 2.2, 1.0, "[ {"),
+    cap(74, 12.5, 2.2, 1.0, "] }"),
+    cap(80, 13.5, 2.2, 1.5, "\\ |"),
+    cap(92, 15.5, 2.2, 1.0, "Del"),
+    cap(3, 0.0, 3.2, 1.75, "CapsLk"),
+    cap(9, 1.75, 3.2, 1.0, "A"),
+    cap(15, 2.75, 3.2, 1.0, "S"),
+    cap(21, 3.75, 3.2, 1.0, "D"),
+    cap(27, 4.75, 3.2, 1.0, "F"),
+    cap(33, 5.75, 3.2, 1.0, "G"),
+    cap(39, 6.75, 3.2, 1.0, "H"),
+    cap(45, 7.75, 3.2, 1.0, "J"),
+    cap(51, 8.75, 3.2, 1.0, "K"),
+    cap(57, 9.75, 3.2, 1.0, "L"),
+    cap(63, 10.75, 3.2, 1.0, "; :"),
+    cap(69, 11.75, 3.2, 1.0, "' \""),
+    cap(81, 12.75, 3.2, 2.25, "↵"),
+    cap(93, 15.5, 3.2, 1.0, "PgUp"),
+    cap(4, 0.0, 4.2, 2.25, "Shift"),
+    cap(10, 2.25, 4.2, 1.0, "Z"),
+    cap(16, 3.25, 4.2, 1.0, "X"),
+    cap(22, 4.25, 4.2, 1.0, "C"),
+    cap(28, 5.25, 4.2, 1.0, "V"),
+    cap(34, 6.25, 4.2, 1.0, "B"),
+    cap(40, 7.25, 4.2, 1.0, "N"),
+    cap(46, 8.25, 4.2, 1.0, "M"),
+    cap(52, 9.25, 4.2, 1.0, ", <"),
+    cap(58, 10.25, 4.2, 1.0, ". >"),
+    cap(64, 11.25, 4.2, 1.0, "/ ?"),
+    cap(82, 12.25, 4.2, 1.75, "Shift"),
+    cap(5, 0.0, 5.2, 1.25, "Ctrl"),
+    cap(11, 1.25, 5.2, 1.25, "Win"),
+    cap(17, 2.5, 5.2, 1.25, "Alt"),
+    cap(35, 3.75, 5.2, 6.25, ""),
+    cap(53, 10.0, 5.2, 1.0, "Alt"),
+    cap(59, 11.0, 5.2, 1.0, "Fn"),
+    cap(65, 12.0, 5.2, 1.0, "Ctrl"),
+    cap(94, 15.5, 4.2, 1.0, "PgDn"),
+    cap(88, 14.25, 4.32, 1.0, "↑"),
+    cap(83, 13.25, 5.32, 1.0, "←"),
+    cap(89, 14.25, 5.32, 1.0, "↓"),
+    cap(95, 15.25, 5.32, 1.0, "→"),
+];
+
 pub fn slot(make: u16, extended: bool) -> Option<usize> {
     let scan = if extended { 0xe000 | make } else { make };
     KEYS.iter()
@@ -129,6 +242,29 @@ mod tests {
             assert_eq!(known, usize::from(*pixel != [0; 3]), "{slot}");
         }
         assert!(KEYS.iter().all(|k| k.column < COLUMNS && k.row < ROWS));
+    }
+
+    #[test]
+    fn drawing_covers_every_light_without_overlaps() {
+        let caps: Vec<&Cap> = CAPS.iter().chain([&KNOB]).collect();
+        for key in &KEYS {
+            let found = caps.iter().filter(|c| c.slot == key.slot).count();
+            assert_eq!(found, 1, "{}", key.slot);
+        }
+        for (i, a) in caps.iter().enumerate() {
+            assert!(
+                a.x + a.width <= BOARD.0 && a.y + 1.0 <= BOARD.1,
+                "{}",
+                a.slot
+            );
+            for b in &caps[i + 1..] {
+                let apart = a.x + a.width <= b.x
+                    || b.x + b.width <= a.x
+                    || a.y + 1.0 <= b.y
+                    || b.y + 1.0 <= a.y;
+                assert!(apart, "{} y {}", a.slot, b.slot);
+            }
+        }
     }
 
     #[test]

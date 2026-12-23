@@ -1,6 +1,6 @@
 //! Línea de comandos para diagnóstico y pruebas. La app con ventana es main.rs.
 use chofikeyboard::{
-    audio, backup,
+    audio, backup, console,
     control::{Control, Mode, Settings},
     device::{self, Route},
     lighting, live, profile,
@@ -144,7 +144,8 @@ fn confirmed_live(plan: live::Plan) -> Result<(), String> {
             control.request_stop();
         });
     }
-    let outcome = transport::live(selected.clone(), plan)?;
+    let outcome = transport::live(selected.clone(), plan)?
+        .ok_or("Detenido antes de empezar. Sin enviar color.")?;
     if outcome.clean() {
         println!("{outcome}");
         Ok(())
@@ -275,6 +276,7 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    console::enable();
     match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

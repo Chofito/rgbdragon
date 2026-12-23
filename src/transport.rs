@@ -1,4 +1,5 @@
 //! Transporte limitado a consultas y al cuadro Live. Sin API para enviar bytes arbitrarios.
+use crate::console;
 use crate::device::{Device, Route};
 use crate::live::{self, Link};
 use crate::protocol::{self, Action, Answer, Request};
@@ -109,7 +110,7 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
 }
 
 /// Color temporal por USB. El plan fija el origen del color y la duración.
-pub fn live(d: Device, plan: live::Plan) -> Result<live::Outcome, String> {
+pub fn live(d: Device, plan: live::Plan) -> Result<Option<live::Outcome>, String> {
     supervised(d, Route::Usb, LIVE_DEADLINE, move |file, deadline| {
         // Si no hay audio, falla antes de enviar nada.
         let mut paint = plan.paint()?;
@@ -144,13 +145,13 @@ impl Link for UsbLive<'_> {
         self.sent += 1;
         // En modo continuo solo se registra el primero, para no llenar la consola.
         if self.verbose || self.sent == 1 {
-            eprintln!(
+            console::line(format_args!(
                 "\rTX USB Live {:>3} a los {} ms, {} ms de envío {:02X?}…",
                 self.sent,
                 at.as_millis(),
                 (self.start.elapsed() - at).as_millis(),
                 &bytes[..11]
-            );
+            ));
         }
         self.deadline
             .renew(LIVE_DEADLINE)
@@ -177,7 +178,7 @@ fn ask(
         Request::RadioIdentity | Request::RadioProfile | Request::UsbProfile
     ) {
         // Pausa entre consultas, sin reintentos.
-        eprintln!("Pausa de 1 s antes de {req:?}.");
+        console::line(format_args!("Pausa de 1 s antes de {req:?}."));
         deadline
             .pause(Duration::from_secs(1))
             .map_err(|e| e.to_string())?;
@@ -227,7 +228,7 @@ fn supervised<T: Send + 'static>(
                 // SAFETY: solo el hilo privado de esta consulta, handle vivo.
                 let cancelled = unsafe { CancelSynchronousIo(worker.as_raw_handle()) };
                 if cancelled != 0 {
-                    eprintln!("Cancelación de E/S solicitada a Windows.");
+                    console::line(format_args!("Cancelación de E/S solicitada a Windows."));
                 }
                 if !matches!(
                     rx.recv_timeout(Duration::from_millis(25)),
@@ -269,7 +270,10 @@ fn exchange(
     match req {
         Request::UsbIdentity | Request::UsbProfile => {
             let handle = file.as_raw_handle();
-            eprintln!("TX USB Feature {:02X?} + 512 ceros", &frame[..8]);
+            console::line(format_args!(
+                "TX USB Feature {:02X?} + 512 ceros",
+                &frame[..8]
+            ));
             set_feature(file, frame, deadline)?;
             deadline.pause(Duration::from_millis(50))?;
             let mut reply = vec![0u8; 520];
@@ -280,10 +284,10 @@ fn exchange(
                 return Err(io::Error::last_os_error());
             }
             let shown = if req == Request::UsbIdentity { 14 } else { 8 };
-            eprintln!(
+            console::line(format_args!(
                 "RX USB Feature [0..{shown}] {:02X?} (resto omitido)",
                 &reply[..shown]
-            );
+            ));
             Ok(reply)
         }
         Request::Link | Request::RadioIdentity | Request::RadioProfile => {
@@ -300,16 +304,16 @@ fn exchange(
                     return Err(io::Error::last_os_error());
                 }
             }
-            eprintln!("TX 2.4G Output {frame:02X?}");
+            console::line(format_args!("TX 2.4G Output {frame:02X?}"));
             deadline.check()?;
             // Una sola llamada. Una escritura parcial es terminal.
             if file.write(frame)? != frame.len() {
                 return Err(io::Error::other("Salida HID incompleta."));
             }
-            eprintln!(
+            console::line(format_args!(
                 "Windows completó la salida de {} bytes. Esperando respuesta.",
                 frame.len()
-            );
+            ));
             // Notificaciones espontáneas del receptor pueden preceder a la respuesta.
             let mut received = Vec::with_capacity(20 * packets);
             for _ in 0..packets + 7 {
@@ -319,20 +323,23 @@ fn exchange(
                     return Err(io::Error::other("Entrada HID incompleta."));
                 }
                 if reply[0] == 0x13 && reply[1] != frame[1] && matches!(reply[1], 7 | 10) {
-                    eprintln!("RX 2.4G notificación ajena omitida ({:02X})", reply[1]);
+                    console::line(format_args!(
+                        "RX 2.4G notificación ajena omitida ({:02X})",
+                        reply[1]
+                    ));
                     continue;
                 }
                 if req == Request::RadioProfile {
-                    eprintln!(
+                    console::line(format_args!(
                         "RX 2.4G cabecera {:02X?} suma {:02X}",
                         &reply[..5],
                         reply[19]
-                    );
+                    ));
                     if reply[..3] != [0x13, 0x44, 10] {
                         return Err(io::Error::other("Respuesta de perfil ajena o rechazada."));
                     }
                 } else {
-                    eprintln!("RX 2.4G Input {reply:02X?}");
+                    console::line(format_args!("RX 2.4G Input {reply:02X?}"));
                 }
                 received.extend_from_slice(&reply);
                 if received.len() == packets * 20 {

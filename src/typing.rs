@@ -3,23 +3,24 @@
 //! escritura, a diferencia de un gancho global. No se guarda ni se muestra qué se escribe.
 use crate::keys;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC,
 };
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
     RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEKEYBOARD,
     RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
-    PostThreadMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, SetTimer,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT,
 };
-use windows::core::w;
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::{Result as WinResult, w};
 
 const BREAK: u16 = 1;
 const E0: u16 = 2;
@@ -63,140 +64,153 @@ fn event(make: u16, flags: u16) -> Option<Event> {
     })
 }
 
-/// Escucha mientras existe. Al soltarlo, Windows deja de entregar teclas a este programa.
+/// Escucha en un hilo propio que es el único dueño de la suscripción. Ninguna función
+/// espera, porque quien la usa no puede dejar de enviar color.
 pub struct Listener {
-    events: Receiver<Event>,
-    thread: Option<JoinHandle<()>>,
-    id: u32,
+    events: Receiver<Result<Event, String>>,
+    wanted: Arc<AtomicBool>,
 }
 
 impl Listener {
-    pub fn start() -> Result<Self, String> {
+    pub fn start() -> Self {
         let (sender, events) = mpsc::channel();
-        let (ready, started) = mpsc::channel();
-        let thread = thread::spawn(move || match subscribe() {
-            Ok(window) => {
-                // SAFETY: solo consulta el identificador del hilo actual.
-                let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
-                listen(&sender);
-                unsubscribe(window);
-            }
-            Err(e) => {
-                let _ = ready.send(Err(e.to_string()));
+        let wanted = Arc::new(AtomicBool::new(false));
+        let weak = Arc::downgrade(&wanted);
+        thread::spawn(move || {
+            // La suscripción es única en todo el programa: espera a que acabe la anterior.
+            let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Err(e) = listen(&weak, &sender) {
+                let _ = sender.send(Err(e.to_string()));
             }
         });
-        let id = started
-            .recv()
-            .map_err(|_| "No se pudo escuchar el teclado.")??;
-        Ok(Self {
-            events,
-            thread: Some(thread),
-            id,
-        })
+        Self { events, wanted }
     }
 
-    pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
+    /// Mientras no se piden teclas, Windows no entrega ninguna a este programa.
+    pub fn want(&self, wanted: bool) {
+        self.wanted.store(wanted, Ordering::Relaxed);
+    }
+
+    pub fn events(&self) -> impl Iterator<Item = Result<Event, String>> + '_ {
         self.events.try_iter()
     }
 }
 
-impl Drop for Listener {
+static TURN: Mutex<()> = Mutex::new(());
+/// Cada cuánto se revisa si las teclas siguen haciendo falta, aunque nadie escriba.
+const CHECK_MS: u32 = 100;
+
+struct Hidden {
+    window: HWND,
+    subscribed: bool,
+}
+
+impl Hidden {
+    /// Ventana de mensajes invisible.
+    fn open() -> WinResult<Self> {
+        // SAFETY: clase STATIC de Windows, sin padre visible ni parámetros propios.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                None,
+                None,
+                None,
+            )
+        }
+        .map(|window| Self {
+            window,
+            subscribed: false,
+        })
+    }
+
+    /// Pide a Windows copia de los eventos de teclado, o deja de recibirlos.
+    fn subscribe(&mut self, on: bool) -> WinResult<()> {
+        if on == self.subscribed {
+            return Ok(());
+        }
+        let request = RAWINPUTDEVICE {
+            usUsagePage: HID_USAGE_PAGE_GENERIC,
+            usUsage: HID_USAGE_GENERIC_KEYBOARD,
+            dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+            // Windows exige una ventana nula al retirarla.
+            hwndTarget: if on { self.window } else { HWND::default() },
+        };
+        // SAFETY: la ventana pertenece a este hilo y la estructura vive durante la llamada.
+        unsafe { RegisterRawInputDevices(&[request], size_of::<RAWINPUTDEVICE>() as u32) }?;
+        self.subscribed = on;
+        Ok(())
+    }
+}
+
+impl Drop for Hidden {
     fn drop(&mut self) {
-        // SAFETY: el hilo ya tiene cola de mensajes, porque creó su ventana antes de avisar.
-        let sent = unsafe { PostThreadMessageW(self.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
-        // Sin el aviso, esperar podría bloquear. El hilo acaba con la siguiente tecla.
-        if sent.is_ok()
-            && let Some(thread) = self.thread.take()
-        {
-            let _ = thread.join();
-        }
+        let _ = self.subscribe(false);
+        // SAFETY: ventana de este hilo. Su temporizador desaparece con ella.
+        let _ = unsafe { DestroyWindow(self.window) };
     }
 }
 
-/// Crea una ventana de mensajes invisible y pide a Windows copia de los eventos de teclado.
-fn subscribe() -> windows::core::Result<HWND> {
-    // SAFETY: la ventana pertenece a este hilo y la estructura vive durante la llamada.
-    unsafe {
-        let window = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("STATIC"),
-            None,
-            WINDOW_STYLE(0),
-            0,
-            0,
-            0,
-            0,
-            HWND_MESSAGE,
-            None,
-            None,
-            None,
-        )?;
-        RegisterRawInputDevices(
-            &[RAWINPUTDEVICE {
-                usUsagePage: HID_USAGE_PAGE_GENERIC,
-                usUsage: HID_USAGE_GENERIC_KEYBOARD,
-                dwFlags: RIDEV_INPUTSINK,
-                hwndTarget: window,
-            }],
-            size_of::<RAWINPUTDEVICE>() as u32,
-        )?;
-        Ok(window)
+/// Atiende mensajes hasta que nadie conserva `wanted`.
+fn listen(wanted: &Weak<AtomicBool>, events: &Sender<Result<Event, String>>) -> WinResult<()> {
+    let mut window = Hidden::open()?;
+    // SAFETY: temporizador de una ventana propia, sin función asociada.
+    if unsafe { SetTimer(window.window, 1, CHECK_MS, None) } == 0 {
+        return Err(windows::core::Error::from_win32());
     }
-}
-
-fn unsubscribe(window: HWND) {
-    // SAFETY: retira la suscripción de este proceso y la ventana de este hilo. Windows
-    // exige una ventana nula al retirarla.
-    unsafe {
-        let _ = RegisterRawInputDevices(
-            &[RAWINPUTDEVICE {
-                usUsagePage: HID_USAGE_PAGE_GENERIC,
-                usUsage: HID_USAGE_GENERIC_KEYBOARD,
-                dwFlags: RIDEV_REMOVE,
-                hwndTarget: HWND::default(),
-            }],
-            size_of::<RAWINPUTDEVICE>() as u32,
-        );
-        let _ = DestroyWindow(window);
-    }
-}
-
-/// Bloquea su hilo hasta recibir WM_QUIT o hasta que nadie lea los avisos.
-fn listen(events: &Sender<Event>) {
     let mut known: HashMap<isize, bool> = HashMap::new();
-    // SAFETY: mensajes de la ventana de este hilo. Los búferes y tamaños siguen la
-    // documentación de Raw Input y viven durante cada llamada.
-    unsafe {
-        let mut message = MSG::default();
-        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            if message.message == WM_INPUT {
-                let mut input = RAWINPUT::default();
-                let mut size = size_of::<RAWINPUT>() as u32;
-                let copied = GetRawInputData(
-                    HRAWINPUT(message.lParam.0 as _),
-                    RID_INPUT,
-                    Some((&raw mut input).cast()),
-                    &mut size,
-                    size_of::<RAWINPUTHEADER>() as u32,
-                );
-                let device = input.header.hDevice;
-                if copied != u32::MAX
-                    && input.header.dwType == RIM_TYPEKEYBOARD.0
-                    && *known
-                        .entry(device.0 as isize)
-                        .or_insert_with(|| is_k673(&device_name(device)))
-                {
-                    let key = input.data.keyboard;
-                    if let Some(event) = event(key.MakeCode, key.Flags)
-                        && events.send(event).is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-            DispatchMessageW(&message);
+    let mut message = MSG::default();
+    while let Some(want) = wanted.upgrade().map(|w| w.load(Ordering::Relaxed)) {
+        window.subscribe(want)?;
+        // SAFETY: mensajes de la ventana de este hilo. El temporizador garantiza que
+        // la espera sea corta.
+        if unsafe { GetMessageW(&mut message, None, 0, 0) }.0 <= 0 {
+            break;
         }
+        if message.message == WM_INPUT
+            && want
+            && let Some(event) = read(&message, &mut known)
+        {
+            let _ = events.send(Ok(event));
+        }
+        // SAFETY: mensaje recién recibido por este hilo.
+        unsafe { DispatchMessageW(&message) };
     }
+    Ok(())
+}
+
+fn read(message: &MSG, known: &mut HashMap<isize, bool>) -> Option<Event> {
+    let mut input = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    // SAFETY: el búfer y los tamaños siguen la documentación de Raw Input.
+    let copied = unsafe {
+        GetRawInputData(
+            HRAWINPUT(message.lParam.0 as _),
+            RID_INPUT,
+            Some((&raw mut input).cast()),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    let device = input.header.hDevice;
+    if copied == u32::MAX
+        || input.header.dwType != RIM_TYPEKEYBOARD.0
+        || !*known
+            .entry(device.0 as isize)
+            .or_insert_with(|| is_k673(&device_name(device)))
+    {
+        return None;
+    }
+    // SAFETY: Windows indicó que los datos son de teclado.
+    let key = unsafe { input.data.keyboard };
+    event(key.MakeCode, key.Flags)
 }
 
 #[cfg(test)]
@@ -206,7 +220,21 @@ mod tests {
     #[test]
     fn windows_accepts_the_subscription() {
         // No atiende mensajes, así que no lee ninguna tecla.
-        unsubscribe(subscribe().unwrap());
+        let mut window = Hidden::open().unwrap();
+        window.subscribe(true).unwrap();
+        window.subscribe(false).unwrap();
+    }
+
+    #[test]
+    fn the_listener_ends_on_its_own_without_anyone_typing() {
+        // Nunca pide teclas, así que no lee ninguna.
+        let wanted = Arc::new(AtomicBool::new(false));
+        let weak = Arc::downgrade(&wanted);
+        let (sender, events) = mpsc::channel();
+        let thread = thread::spawn(move || listen(&weak, &sender));
+        drop(wanted);
+        thread.join().unwrap().unwrap();
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

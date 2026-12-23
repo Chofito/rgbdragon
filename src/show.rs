@@ -5,7 +5,7 @@ use crate::cover::Grid;
 use crate::keys::{COLUMNS, KEYS, ROWS};
 use crate::lighting::Pixels;
 use crate::spectrum::{BARS, Levels};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Tiempo a pleno color y tiempo total hasta apagarse. El primero también cubre la
 /// espera de Windows antes de repetir una tecla mantenida.
@@ -136,12 +136,73 @@ impl Mixer {
     }
 }
 
+/// Muestra del efecto con música, portada y pulsaciones inventadas, para verlo en pantalla
+/// con las luces apagadas. No lee nada del equipo.
+pub struct Demo {
+    mixer: Mixer,
+    start: Instant,
+    pressed: u64,
+}
+
+impl Default for Demo {
+    fn default() -> Self {
+        Self {
+            mixer: Mixer::new(1),
+            start: Instant::now(),
+            pressed: 0,
+        }
+    }
+}
+
+impl Demo {
+    pub fn frame(&mut self, settings: Settings) -> Pixels {
+        let now = self.start.elapsed();
+        let t = now.as_secs_f32();
+        let beat = (-(t * 2.0).fract() * 3.0).exp();
+        let levels = std::array::from_fn(|i| {
+            let bar = i as f32;
+            let wave = 0.5 + 0.5 * (t * (1.7 + 0.45 * bar) + bar * 1.9).sin();
+            let bass = (1.0 - bar / 3.0).max(0.0);
+            0.12 + 0.62 * wave * (1.0 - bass) + 0.8 * beat * bass
+        });
+        // Una portada de atardecer: azul arriba, coral en el centro y ámbar abajo.
+        let cover: Grid = std::array::from_fn(|i| {
+            let (x, y) = (
+                (i % COLUMNS) as f32 / (COLUMNS - 1) as f32,
+                (i / COLUMNS) as f32 / (ROWS - 1) as f32,
+            );
+            let (top, middle, bottom) = (
+                [30.0, 90.0, 255.0],
+                [255.0, 60.0, 70.0],
+                [255.0, 150.0, 20.0],
+            );
+            let y = (y + 0.25 * (x - 0.5)).clamp(0.0, 1.0);
+            let color = if y < 0.5 {
+                mix(top, middle, y * 2.0)
+            } else {
+                mix(middle, bottom, y * 2.0 - 1.0)
+            };
+            color.map(|c| c as u8)
+        });
+        // Dos pulsaciones por segundo, repartidas por el teclado.
+        let press = now.as_millis() as u64 / 500;
+        if press != self.pressed {
+            self.pressed = press;
+            let slot = KEYS[press as usize * 29 % KEYS.len()].slot;
+            self.mixer.key(slot, true, now);
+            self.mixer.key(slot, false, now);
+        }
+        self.mixer.frame(settings, &levels, Some(&cover), now)
+    }
+}
+
 #[cfg(windows)]
 pub use sources::{Sources, preview};
 
 #[cfg(windows)]
 mod sources {
     use super::Mixer;
+    use crate::console;
     use crate::control::{Control, Mode, Settings};
     use crate::cover::{self, Grid};
     use crate::keys::{COLUMNS, KEYS, ROWS};
@@ -157,13 +218,11 @@ mod sources {
     /// La portada y las teclas solo se leen mientras el ajuste correspondiente lo pide.
     pub struct Sources {
         control: Arc<Control>,
-        may_listen: bool,
         mixer: Mixer,
         start: Instant,
         levels: Arc<Mutex<Option<Levels>>>,
         cover: Option<Arc<Mutex<Option<Grid>>>>,
         typing: Option<Listener>,
-        typing_failed: bool,
     }
 
     impl Sources {
@@ -177,13 +236,11 @@ mod sources {
                 .map_or(1, |t| t.subsec_nanos());
             Self {
                 control,
-                may_listen,
                 mixer: Mixer::new(seed),
                 start: Instant::now(),
                 levels,
                 cover: None,
-                typing: None,
-                typing_failed: false,
+                typing: may_listen.then(Listener::start),
             }
         }
 
@@ -199,21 +256,9 @@ mod sources {
                 Mode::Spectrum => self.cover = None,
                 Mode::Cover => (),
             }
-            if !settings.keys || !self.may_listen {
-                // Al soltarlo se cancela la suscripción y se dejan de recibir teclas.
-                self.typing = None;
-                self.typing_failed = false;
-            } else if self.typing.is_none() && !self.typing_failed {
-                match Listener::start() {
-                    Ok(listener) => self.typing = Some(listener),
-                    Err(e) => {
-                        self.typing_failed = true;
-                        eprintln!("\nSin luz al pulsar teclas. {e}");
-                        self.control.update(|s| {
-                            s.message = Some(format!("Las teclas no se iluminarán. {e}"));
-                        });
-                    }
-                }
+            // Al dejar de pedirlas se cancela la suscripción y no se recibe ninguna tecla.
+            if let Some(typing) = &self.typing {
+                typing.want(settings.keys);
             }
         }
 
@@ -222,7 +267,14 @@ mod sources {
             self.adapt(settings);
             let now = self.start.elapsed();
             for event in self.typing.iter().flat_map(Listener::events) {
-                self.mixer.key(event.slot, event.down, now);
+                match event {
+                    Ok(event) => self.mixer.key(event.slot, event.down, now),
+                    Err(e) => {
+                        console::line(format_args!("\nSin luz al pulsar teclas. {e}"));
+                        self.control
+                            .tell(format!("Las teclas no se iluminarán. {e}"));
+                    }
+                }
             }
             let levels = self.levels.lock().ok().and_then(|x| *x);
             let cover = self
@@ -365,6 +417,22 @@ mod tests {
         assert_eq!(mixer.frame(quiet, &SILENCE, None, ms(20))[9], [0; 3]);
         // Al volver a activarlas no reaparece una pulsación antigua.
         assert_eq!(mixer.frame(dark, &SILENCE, None, ms(30))[9], [0; 3]);
+    }
+
+    #[test]
+    fn the_demo_lights_the_keyboard_and_follows_the_settings() {
+        let mut demo = Demo::default();
+        let lit = |pixels: Pixels| pixels.iter().filter(|p| **p != [0; 3]).count();
+        // Con fondo se ve toda la portada. Sin él, solo las barras.
+        for _ in 0..30 {
+            demo.frame(COVER);
+        }
+        assert!(lit(demo.frame(COVER)) > 75);
+        let dark = lit(demo.frame(Settings {
+            background: false,
+            ..COVER
+        }));
+        assert!((8..70).contains(&dark), "{dark}");
     }
 
     #[test]

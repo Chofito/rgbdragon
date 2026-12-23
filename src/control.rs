@@ -1,4 +1,5 @@
 //! Estado compartido entre quien maneja la app y el hilo que transmite.
+use crate::lighting::Pixels;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -73,6 +74,7 @@ pub struct Status {
 pub struct Control {
     settings: Mutex<Settings>,
     status: Mutex<Status>,
+    lights: Mutex<Option<Pixels>>,
     stop: AtomicBool,
 }
 
@@ -101,8 +103,26 @@ impl Control {
         lock(&self.status).clone()
     }
 
+    /// Solo durante una sesión. Un hilo rezagado no altera el resultado final.
     pub fn update(&self, change: impl FnOnce(&mut Status)) {
-        change(&mut lock(&self.status));
+        let mut status = lock(&self.status);
+        if status.phase != Phase::Off {
+            change(&mut status);
+        }
+    }
+
+    /// Muestra un problema en cualquier momento.
+    pub fn tell(&self, message: String) {
+        lock(&self.status).message = Some(message);
+    }
+
+    /// El último cuadro que aceptó el teclado, para dibujarlo en pantalla.
+    pub fn lights(&self) -> Option<Pixels> {
+        *lock(&self.lights)
+    }
+
+    pub fn set_lights(&self, lights: Option<Pixels>) {
+        *lock(&self.lights) = lights;
     }
 
     pub fn set_phase(&self, phase: Phase) {
@@ -120,6 +140,18 @@ impl Control {
 
     pub fn stop_requested(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    /// Pasa a encendido. Devuelve falso si ya se pidió parar.
+    pub fn start(&self) -> bool {
+        let mut status = lock(&self.status);
+        if self.stop_requested() {
+            return false;
+        }
+        if status.phase == Phase::Starting {
+            status.phase = Phase::On;
+        }
+        true
     }
 
     /// Prepara una sesión nueva. Devuelve falso si ya hay una en marcha.
@@ -163,7 +195,19 @@ mod tests {
         assert_eq!(status.message.as_deref(), Some("motivo"));
         assert!(control.begin());
         assert_eq!(control.status().message, None);
+        assert!(control.start());
+        assert_eq!(control.status().phase, Phase::On);
         control.request_stop();
         assert_eq!(control.status().phase, Phase::Stopping);
+        assert!(!control.start());
+        assert_eq!(control.status().phase, Phase::Stopping);
+
+        // Un hilo que termina tarde no reabre la sesión ni borra el motivo.
+        control.end(Some("plazo".into()));
+        control.set_phase(Phase::Stopping);
+        control.update(|s| s.audio = true);
+        let status = control.status();
+        assert_eq!((status.phase, status.audio), (Phase::Off, false));
+        assert_eq!(status.message.as_deref(), Some("plazo"));
     }
 }

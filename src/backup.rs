@@ -1,4 +1,5 @@
 //! Respaldo local del bloque de ajustes. Nunca envía datos al teclado.
+use crate::console;
 use crate::device::Route;
 use crate::profile::{BA, Profile};
 use serde_json::{Value, json};
@@ -78,7 +79,10 @@ fn publish(temp: &Path, path: &Path) -> io::Result<()> {
         )
     })?;
     if let Err(e) = fs::remove_file(temp) {
-        eprintln!("Copia válida. Quedó el temporal {} ({e}).", temp.display());
+        console::line(format_args!(
+            "Copia válida. Quedó el temporal {} ({e}).",
+            temp.display()
+        ));
     }
     Ok(())
 }
