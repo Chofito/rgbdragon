@@ -344,3 +344,15 @@ Cada opción requiere autorización.
 ### Verificación de la Fase 2C
 
 Neon Extra revisó solo el texto del código y aprobó una ejecución sin encontrar bloqueos. Su revisión no anticipó un efecto sobre la escritura, y tampoco lo hizo la revisión propia. Después se amplió el plazo de la sesión de 10 a 12 segundos por recomendación suya. Las pruebas automatizadas no abren dispositivos y no pueden detectar este tipo de incidente.
+
+## Fase 2D
+
+### Color según el volumen, preparado
+
+El propietario pidió un comando que siga el volumen del equipo y termine cuando pulse Enter. **Todavía no se ha ejecutado contra el teclado.** Usa el mismo cuadro y el mismo ritmo de la Fase 2C, sin consultas ni escrituras nuevas.
+
+- **Audio.** Consulta el volumen maestro, el silencio y el pico de la salida predeterminada con [EndpointVolume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpointvolume-api). No captura sonido.
+- **Final.** Tras Enter sigue enviando color 2 segundos, para que no haya una tecla pulsada cuando vuelva el efecto normal. Después pasa 5 segundos sin tráfico antes de releer el perfil. Eso reduce el riesgo de repetir una tecla, pero no demuestra la causa del incidente.
+- **Límites.** Termina a los 30 minutos aunque nadie pulse Enter. Sin entrada de consola no llega a enviar color. Si el envío se detiene más de un segundo, no lo reanuda, para no añadir otro cambio de efecto. En esos cortes no hay margen de 2 segundos. Si un envío queda bloqueado, el plazo vence 13 segundos después del último cuadro aceptado.
+- **Riesgo conocido.** La rueda de volumen también es una tecla. Si se repitiera al volver el efecto, podría seguir subiendo el volumen, así que conviene soltarla antes de terminar.
+- **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salieron el arranque sin envío, la parada tras una interrupción y el cambio de salida de audio. Solo se han probado 3 segundos de color continuo en el teclado, no 30 minutos.

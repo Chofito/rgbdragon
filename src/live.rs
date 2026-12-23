@@ -1,6 +1,7 @@
-//! Prueba acotada de color temporal por USB para la variante BA.
+//! Color temporal y acotado por USB para la variante BA.
 //! Cabecera y orden RGB contrastados con Steammaker212 y Nicx-ARG, véase INVESTIGATION.md.
 //! Este módulo no contiene ninguna operación que escriba el perfil.
+use crate::audio;
 use crate::device::Route;
 use crate::lighting;
 use crate::profile::{self, Profile};
@@ -9,13 +10,38 @@ use std::fmt;
 use std::time::Duration;
 
 /// Observado el 23 de diciembre de 2026 en la primera prueba real.
-pub const WARNING: &str = "AVISO. No escribas hasta que termine el comando. En esta unidad una tecla se quedó repitiendo al volver el efecto normal.";
-pub const MAX_FRAMES: u32 = 30;
-pub const WINDOW: Duration = Duration::from_secs(3);
+pub const WARNING: &str = "AVISO. No escribas ni gires la rueda hasta que termine el comando. En esta unidad una tecla se quedó repitiendo al volver el efecto normal.";
+
+const NOTICE: &str = "Pulsa Enter para terminar. Después no toques el teclado ni la rueda hasta que aparezca el resultado, unos 9 s.";
+
+/// Duraciones máximas. El modo de audio termina antes con Enter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    frames: u32,
+    window: Duration,
+}
+
+const COLOR: Limits = Limits {
+    frames: 30,
+    window: Duration::from_secs(3),
+};
+const AUDIO: Limits = Limits {
+    frames: 18_000,
+    window: Duration::from_secs(30 * 60),
+};
+
 const PERIOD: Duration = Duration::from_millis(100);
 // Una variante cercana dejó de mostrar color por encima de unos 15 cuadros/s.
 const MIN_GAP: Duration = Duration::from_millis(70);
 const SETTLE: Duration = Duration::from_secs(1);
+// Tras una pausa larga, por ejemplo una suspensión, el efecto normal pudo volver.
+// Reanudar el color añadiría otro cambio de efecto sin aviso.
+const STALL: Duration = Duration::from_secs(1);
+// Tras Enter se sigue enviando color hasta que la tecla esté suelta. El cambio
+// de efecto fue el momento en que se repitió una tecla.
+const RELEASE: Duration = Duration::from_secs(2);
+// Sin consultas mientras vuelve el efecto normal, para no coincidir con el cambio.
+const QUIET: Duration = Duration::from_secs(5);
 
 const HEADER: [u8; 8] = [6, 8, 0, 0, 1, 0, 0x7a, 1];
 const SLOTS_END: usize = HEADER.len() + 96 * 3;
@@ -41,30 +67,94 @@ impl Frame {
     }
 }
 
-/// Color y respaldo USB verificados antes de buscar el teclado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Fixed([u8; 3]),
+    Audio(audio::Mode),
+}
+
+/// Origen del color y respaldo USB verificados antes de buscar el teclado.
 pub struct Plan {
-    pub frame: Frame,
+    source: Source,
+    limits: Limits,
     expected: Profile,
 }
 
+pub type Paint = Box<dyn FnMut() -> Result<[u8; 3], String>>;
+
 impl Plan {
-    pub fn new(color: &str, expected: Profile) -> Result<Self, String> {
+    pub fn color(color: &str, expected: Profile) -> Result<Self, String> {
+        Self::new(Source::Fixed(lighting::parse_rgb(color)?), COLOR, expected)
+    }
+
+    pub fn audio(mode: audio::Mode, expected: Profile) -> Result<Self, String> {
+        Self::new(Source::Audio(mode), AUDIO, expected)
+    }
+
+    fn new(source: Source, limits: Limits, expected: Profile) -> Result<Self, String> {
         if expected.integrity != "usb-5aa5" {
             return Err("La prueba requiere un respaldo tomado por USB.".into());
         }
         Ok(Self {
-            frame: Frame::uniform(lighting::parse_rgb(color)?),
+            source,
+            limits,
             expected,
         })
+    }
+
+    pub fn waits_for_enter(&self) -> bool {
+        matches!(self.source, Source::Audio(_))
+    }
+
+    pub fn notice(&self) -> &'static str {
+        if self.waits_for_enter() {
+            NOTICE
+        } else {
+            WARNING
+        }
+    }
+
+    /// Se llama en el hilo que transmite, porque el medidor de audio no puede cambiar de hilo.
+    pub fn paint(&self) -> Result<Paint, String> {
+        match self.source {
+            Source::Fixed(rgb) => Ok(Box::new(move || Ok(rgb))),
+            #[cfg(windows)]
+            Source::Audio(mode) => {
+                let mut meter = audio::Meter::open()?;
+                let mut follower = audio::Follower::new(mode);
+                let mut last = follower.color(meter.read()?);
+                Ok(Box::new(move || {
+                    // Al desconectar unos audífonos cambia la salida. Se abre la nueva y,
+                    // si no hay ninguna, se mantiene el color para no cortar sin aviso.
+                    let reading = meter.read().or_else(|_| {
+                        meter = audio::Meter::open()?;
+                        meter.read()
+                    });
+                    let status = match reading {
+                        Ok(reading) => {
+                            last = follower.color(reading);
+                            reading.to_string()
+                        }
+                        Err(_) => "sin salida de audio      ".into(),
+                    };
+                    let [r, g, b] = last;
+                    eprint!("\r  {status}  #{r:02X}{g:02X}{b:02X}  Enter para terminar ");
+                    Ok(last)
+                }))
+            }
+            #[cfg(not(windows))]
+            Source::Audio(_) => Err("El audio requiere Windows.".into()),
+        }
     }
 }
 
 pub trait Link {
     fn ask(&mut self, req: Request) -> Result<Vec<u8>, String>;
-    /// Envía el cuadro del plan una vez, sin reintentos.
-    fn show(&mut self) -> Result<(), String>;
+    /// Envía el cuadro una vez, sin reintentos.
+    fn show(&mut self, frame: &Frame) -> Result<(), String>;
     fn pause(&mut self, duration: Duration) -> Result<(), String>;
     fn clock(&self) -> Duration;
+    fn stop_requested(&self) -> bool;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -127,12 +217,31 @@ fn gap(spent: Duration) -> Duration {
     PERIOD.saturating_sub(spent).max(MIN_GAP)
 }
 
-fn stream(link: &mut impl Link) -> (u32, Option<String>) {
+fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Option<String>) {
     let start = link.clock();
     let mut frames = 0;
-    while frames < MAX_FRAMES && link.clock().saturating_sub(start) < WINDOW {
+    let mut stopping: Option<Duration> = None;
+    let mut last = start;
+    while frames < limits.frames && link.clock().saturating_sub(start) < limits.window {
+        match stopping {
+            Some(at) if link.clock().saturating_sub(at) >= RELEASE => break,
+            None if link.stop_requested() => {
+                stopping = Some(link.clock());
+                eprintln!("\nTerminando. Suelta el teclado y la rueda.");
+            }
+            _ => (),
+        }
         let before = link.clock();
-        if let Err(e) = link.show() {
+        let rgb = match paint() {
+            Ok(rgb) => rgb,
+            Err(e) => return (frames, Some(e)),
+        };
+        let now = link.clock();
+        if now.saturating_sub(last) > STALL {
+            return (frames, Some("El envío estuvo detenido más de 1 s.".into()));
+        }
+        last = now;
+        if let Err(e) = link.show(&Frame::uniform(rgb)) {
             return (frames, Some(e));
         }
         frames += 1;
@@ -145,7 +254,7 @@ fn stream(link: &mut impl Link) -> (u32, Option<String>) {
 }
 
 /// Identidad BA, perfil igual al respaldo, cuadros y relectura. Todo en la misma sesión.
-pub fn run(link: &mut impl Link, plan: &Plan) -> Result<Outcome, String> {
+pub fn run(link: &mut impl Link, plan: &Plan, paint: &mut Paint) -> Result<Outcome, String> {
     let before = read(link).map_err(|e| format!("{e} Sin enviar color."))?;
     let differences = plan.expected.differences(&before);
     if !differences.is_empty() {
@@ -154,12 +263,16 @@ pub fn run(link: &mut impl Link, plan: &Plan) -> Result<Outcome, String> {
         ));
     }
     link.pause(SETTLE)?;
+    if link.stop_requested() {
+        return Err("Detenido antes de empezar. Sin enviar color.".into());
+    }
     let start = link.clock();
-    let (frames, stopped) = stream(link);
+    let (frames, stopped) = stream(link, plan.limits, paint);
     let elapsed = link.clock().saturating_sub(start);
+    eprintln!("\nFin del color. {} s sin consultas.", QUIET.as_secs());
     // Dejar que vuelva su efecto y releer, también tras un envío fallido.
     let changes = link
-        .pause(SETTLE)
+        .pause(QUIET)
         .and_then(|()| read(link))
         .map(|after| before.differences(&after));
     Ok(Outcome {
@@ -183,8 +296,9 @@ pub fn preview(color: &str) -> Result<(), String> {
         .count();
     println!("SIMULACIÓN LIVE USB · sin abrir dispositivos");
     println!(
-        "Con --confirm: identidad BA, perfil igual al respaldo, hasta {MAX_FRAMES} cuadros en {} s y relectura.",
-        WINDOW.as_secs()
+        "Con --confirm: identidad BA, perfil igual al respaldo, hasta {} cuadros en {} s y relectura.",
+        COLOR.frames,
+        COLOR.window.as_secs()
     );
     println!(
         "Cuadro de 520 bytes {:02X?}… · {lit} posiciones iluminadas de 82",
@@ -211,7 +325,12 @@ mod tests {
     }
 
     fn plan() -> Plan {
-        Plan::new("#FF0055", profile_with(4)).unwrap()
+        Plan::color("#FF0055", profile_with(4)).unwrap()
+    }
+
+    fn run_color(link: &mut Fake) -> Result<Outcome, String> {
+        let plan = plan();
+        run(link, &plan, &mut plan.paint()?)
     }
 
     struct Fake {
@@ -220,6 +339,7 @@ mod tests {
         model: u8,
         profiles: Vec<Profile>,
         fail_at: Option<u32>,
+        stop_at: Option<Duration>,
         log: Vec<&'static str>,
         sent_at: Vec<Duration>,
     }
@@ -232,6 +352,7 @@ mod tests {
                 model: 0xba,
                 profiles: profiles.iter().rev().map(|&b| profile_with(b)).collect(),
                 fail_at: None,
+                stop_at: None,
                 log: vec![],
                 sent_at: vec![],
             }
@@ -256,7 +377,8 @@ mod tests {
             Ok(reply)
         }
 
-        fn show(&mut self) -> Result<(), String> {
+        fn show(&mut self, frame: &Frame) -> Result<(), String> {
+            frame.checked()?;
             if self.fail_at == Some(self.sent_at.len() as u32) {
                 self.log.push("fallo");
                 return Err("desconectado".into());
@@ -276,6 +398,10 @@ mod tests {
 
         fn clock(&self) -> Duration {
             self.now
+        }
+
+        fn stop_requested(&self) -> bool {
+            self.stop_at.is_some_and(|at| self.now >= at)
         }
     }
 
@@ -312,33 +438,88 @@ mod tests {
     fn radio_backup_or_bad_color_never_make_a_plan() {
         let mut radio = profile_with(4);
         radio.integrity = "rx-0..18";
-        assert!(Plan::new("#FF0055", radio).is_err());
-        assert!(Plan::new("rojo", profile_with(4)).is_err());
+        assert!(Plan::color("#FF0055", radio).is_err());
+        assert!(Plan::color("rojo", profile_with(4)).is_err());
     }
 
     #[test]
     fn full_run_is_bounded_and_rereads_the_profile() {
         let mut link = Fake::new(&[4, 4]);
-        let outcome = run(&mut link, &plan()).unwrap();
+        let outcome = run_color(&mut link).unwrap();
         assert!(outcome.clean());
-        assert_eq!(outcome.frames, MAX_FRAMES);
+        assert_eq!(outcome.frames, 30);
         assert_eq!(link.log, ["id", "perfil", "color", "id", "perfil"]);
         assert!(link.sent_at.windows(2).all(|w| w[1] - w[0] == PERIOD));
         // El reloj simulado no cuenta las consultas. Dos pausas y 30 periodos.
-        assert_eq!(link.now, SETTLE * 2 + PERIOD * MAX_FRAMES);
+        assert_eq!(link.now, SETTLE + PERIOD * 30 + QUIET);
+    }
+
+    #[test]
+    fn audio_run_is_bounded_and_stops_if_the_source_fails() {
+        let plan = Plan::audio(audio::Mode::Volume, profile_with(4)).unwrap();
+        let mut link = Fake::new(&[4, 4]);
+        let mut step = 0.0;
+        let mut rising: Paint = Box::new(move || {
+            step += 0.01;
+            Ok(audio::gradient(step))
+        });
+        let outcome = run(&mut link, &plan, &mut rising).unwrap();
+        assert!(outcome.clean());
+        // Sin Enter termina por tiempo a los 30 minutos.
+        assert_eq!(outcome.frames, 18_000);
+        assert_eq!(outcome.elapsed, Duration::from_secs(1800));
+        assert!(link.sent_at.windows(2).all(|w| w[1] - w[0] == PERIOD));
+
+        // Con Enter siguen los cuadros 2 s, y después silencio antes de releer.
+        let mut link = Fake::new(&[4, 4]);
+        link.stop_at = Some(SETTLE + Duration::from_secs(4));
+        let outcome = run(&mut link, &plan, &mut rising).unwrap();
+        assert!(outcome.clean());
+        assert_eq!(outcome.elapsed, Duration::from_secs(4) + RELEASE);
+        assert_eq!(outcome.frames, 60);
+        assert_eq!(link.now, SETTLE + outcome.elapsed + QUIET);
+
+        // Enter anticipado o consola sin entrada.
+        let mut link = Fake::new(&[4, 4]);
+        link.stop_at = Some(Duration::ZERO);
+        assert!(run(&mut link, &plan, &mut rising).is_err());
+        assert_eq!(link.log, ["id", "perfil"]);
+
+        let mut link = Fake::new(&[4, 4]);
+        let mut left = 5;
+        let mut broken: Paint = Box::new(move || {
+            left -= 1;
+            if left < 0 {
+                Err("sin salida".into())
+            } else {
+                Ok(RGB)
+            }
+        });
+        let outcome = run(&mut link, &plan, &mut broken).unwrap();
+        assert_eq!(outcome.frames, 5);
+        assert!(!outcome.clean());
+        assert_eq!(outcome.changes, Ok(vec![]));
     }
 
     #[test]
     fn slow_device_ends_by_time_without_bursts() {
         let mut link = Fake::new(&[4, 4]);
         link.cost = Duration::from_millis(400);
-        let outcome = run(&mut link, &plan()).unwrap();
+        let outcome = run_color(&mut link).unwrap();
         assert_eq!(outcome.frames, 7);
         assert!(
             link.sent_at
                 .windows(2)
                 .all(|w| w[1] - w[0] == link.cost + MIN_GAP)
         );
+        // Tras una interrupción larga no se reanuda el color.
+        let mut link = Fake::new(&[4, 4]);
+        link.cost = STALL;
+        let outcome = run_color(&mut link).unwrap();
+        assert_eq!(outcome.frames, 1);
+        assert!(!outcome.clean());
+        assert_eq!(outcome.changes, Ok(vec![]));
+
         assert_eq!(gap(Duration::ZERO), PERIOD);
         assert_eq!(gap(Duration::from_secs(9)), MIN_GAP);
     }
@@ -347,15 +528,15 @@ mod tests {
     fn no_color_for_other_variant_or_changed_profile() {
         let mut other = Fake::new(&[4, 4]);
         other.model = 0x73;
-        assert!(run(&mut other, &plan()).is_err());
+        assert!(run_color(&mut other).is_err());
         assert_eq!(other.log, ["id"]);
 
         let mut changed = Fake::new(&[5, 5]);
-        assert!(run(&mut changed, &plan()).is_err());
+        assert!(run_color(&mut changed).is_err());
         assert_eq!(changed.log, ["id", "perfil"]);
 
         let mut silent = Fake::new(&[]);
-        assert!(run(&mut silent, &plan()).is_err());
+        assert!(run_color(&mut silent).is_err());
         assert_eq!(silent.log, ["id", "perfil"]);
     }
 
@@ -364,7 +545,7 @@ mod tests {
         for failed in [0, 3] {
             let mut link = Fake::new(&[4, 4]);
             link.fail_at = Some(failed);
-            let outcome = run(&mut link, &plan()).unwrap();
+            let outcome = run_color(&mut link).unwrap();
             assert_eq!(outcome.frames, failed);
             assert!(!outcome.clean());
             assert_eq!(link.log.iter().filter(|l| **l == "fallo").count(), 1);
@@ -376,12 +557,12 @@ mod tests {
     #[test]
     fn changed_or_unreadable_profile_is_reported_without_writing() {
         let mut link = Fake::new(&[4, 9]);
-        let outcome = run(&mut link, &plan()).unwrap();
+        let outcome = run_color(&mut link).unwrap();
         assert!(!outcome.clean());
         assert!(outcome.to_string().contains("ATENCIÓN"));
 
         let mut link = Fake::new(&[4]);
-        let outcome = run(&mut link, &plan()).unwrap();
+        let outcome = run_color(&mut link).unwrap();
         assert!(!outcome.clean());
         assert!(outcome.to_string().contains("No se pudo releer"));
     }

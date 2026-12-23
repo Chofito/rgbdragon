@@ -2,7 +2,7 @@
 
 CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
 
-**La versión 0.4 puede identificar el teclado, respaldar su perfil de iluminación y enviar un color temporal por USB durante 3 segundos.** Cada operación requiere consentimiento explícito. La CLI no puede escribir ni restaurar perfiles, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
+**La versión 0.5 puede identificar el teclado, respaldar su perfil de iluminación y enviar color temporal por USB, fijo durante 3 segundos o según el volumen de Windows hasta pulsar Enter.** Cada operación requiere consentimiento explícito. La CLI no puede escribir ni restaurar perfiles, capturar pulsaciones, grabar audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
 
 En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El [perfil de 128 bytes](INVESTIGATION.md#fase-2b) se leyó completo por ambas conexiones. El color temporal por USB [funcionó sin cambiar el perfil](INVESTIGATION.md#fase-2c), con un incidente de teclado pendiente de aclarar.
 
@@ -19,6 +19,7 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 .\target\release\chofikeyboard.exe profile 2.4g --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run
 .\target\release\chofikeyboard.exe live "#FF0055" --dry-run
+.\target\release\chofikeyboard.exe pulse volumen --dry-run
 ```
 
 | Comando | Resultado |
@@ -27,6 +28,7 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 | `info` | Busca un único receptor con el descriptor esperado. Termina con error si falta, es ambiguo o difiere. No comprueba el enlace por radio. |
 | `color … --dry-run` | Simula pasar de Rainbow a Steady en un perfil ficticio y muestra los bytes que cambiarían. |
 | `live … --dry-run` | Construye en memoria el cuadro de color temporal por USB. No transmite ni consulta el perfil. |
+| `pulse … --dry-run` | Muestra durante 10 segundos el volumen, el pico de audio y el color que les corresponde. No abre el teclado. |
 
 En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. El comando `color` solo existe como simulación. Las simulaciones funcionan incluso sin teclado.
 
@@ -72,9 +74,21 @@ cargo run --release -- live "#FF0055" backups\RESPALDO-USB.json --confirm
 
 > **No escribas hasta que termine el comando.** En la primera ejecución real el color se vio bien, pero una tecla se quedó repitiendo cuando se apagó y volvió el efecto normal. La causa no está confirmada. Los detalles están en la [Fase 2C](INVESTIGATION.md#fase-2c).
 
-El comando exige la firma `0xBA` y un perfil actual idéntico al respaldo USB indicado. Si algo difiere, no envía color. Después transmite el mismo cuadro hasta 30 veces en 3 segundos, sin superar 10 por segundo, espera un segundo y vuelve a leer el perfil. No reintenta un envío fallido ni escribe el perfil, y avisa si algún byte cambió.
+El comando exige la firma `0xBA` y un perfil actual idéntico al respaldo USB indicado. Si algo difiere, no envía color. Después transmite el mismo cuadro hasta 30 veces en 3 segundos, sin superar 10 por segundo, espera 5 segundos sin tráfico y vuelve a leer el perfil. No reintenta un envío fallido ni escribe el perfil, y avisa si algún byte cambió.
 
 Que Windows acepte los cuadros no demuestra que el color se vea.
+
+### Color según el audio
+
+```powershell
+.\target\release\chofikeyboard.exe pulse volumen backups\RESPALDO-USB.json --confirm
+```
+
+El color pasa de azul con el volumen a 0, a verde a la mitad y a rojo al máximo. `volumen` sigue el control de volumen de Windows aunque no suene nada. `nivel` sigue la intensidad de lo que está sonando. Aplica las mismas comprobaciones que `live` y tampoco supera 10 cuadros por segundo.
+
+**Pulsa Enter para terminar y no toques el teclado ni la rueda hasta que aparezca el resultado.** El color sigue 2 segundos más para que Enter ya esté suelto cuando vuelva el efecto normal. Con Ctrl+C también vuelve el efecto, pero sin esa espera ni la relectura del perfil. Si nadie pulsa Enter, termina a los 30 minutos sin aviso previo. También termina si el envío se detiene más de un segundo, por ejemplo al suspender el equipo.
+
+La CLI consulta el volumen y el pico de la salida de audio que era la predeterminada al empezar. Si esa salida desaparece, pasa a la nueva. No graba sonido ni cambia el volumen.
 
 ## Compilar y probar
 
@@ -112,6 +126,7 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/transport.rs](src/transport.rs) ejecuta el intercambio autorizado en la colección elegida y limita el tiempo de espera.
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
 - [src/live.rs](src/live.rs) define el único cuadro de color admitido, su ritmo y la comprobación del perfil antes y después.
+- [src/audio.rs](src/audio.rs) consulta el volumen y el pico de la salida de Windows y los convierte en color.
 - [tests/protocol_evidence.rs](tests/protocol_evidence.rs) reproduce los límites de la evidencia sobre integridad y fragmentación.
 
 La aplicación no admite comandos arbitrarios. Escribir el perfil del teclado requerirá una autorización independiente del propietario.

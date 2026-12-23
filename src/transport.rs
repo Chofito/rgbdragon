@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
@@ -23,17 +23,45 @@ use windows_sys::core::w;
 
 const DEADLINE: Duration = Duration::from_secs(3);
 const PROFILE_DEADLINE: Duration = Duration::from_secs(8);
-const LIVE_DEADLINE: Duration = Duration::from_secs(12);
+// Se renueva con cada cuadro aceptado. Cubre las consultas y pausas finales, unos 7 s.
+const LIVE_DEADLINE: Duration = Duration::from_secs(13);
 
 struct Deadline {
-    end: Instant,
+    end: Mutex<Instant>,
     cancelled: AtomicBool,
 }
 
 impl Deadline {
+    fn new(limit: Duration) -> Self {
+        Self {
+            end: Mutex::new(Instant::now() + limit),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+
+    fn remaining(&self) -> Duration {
+        // Un hilo caído no debe alargar el plazo.
+        self.end
+            .lock()
+            .map(|end| end.saturating_duration_since(Instant::now()))
+            .unwrap_or_default()
+    }
+
+    /// Una sesión cancelada o vencida no se reactiva.
+    fn renew(&self, limit: Duration) -> io::Result<()> {
+        let now = Instant::now();
+        match self.end.lock() {
+            Ok(mut end) if *end > now && !self.cancelled.load(Ordering::Acquire) => {
+                *end = now + limit;
+                Ok(())
+            }
+            _ => Err(io::Error::new(io::ErrorKind::TimedOut, "Plazo agotado.")),
+        }
+    }
+
     fn pause(&self, duration: Duration) -> io::Result<()> {
         self.check()?;
-        if self.end.saturating_duration_since(Instant::now()) <= duration {
+        if self.remaining() <= duration {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "Plazo insuficiente para la pausa. Sin envío adicional.",
@@ -44,7 +72,7 @@ impl Deadline {
     }
 
     fn check(&self) -> io::Result<()> {
-        if self.cancelled.load(Ordering::Acquire) || Instant::now() >= self.end {
+        if self.cancelled.load(Ordering::Acquire) || self.remaining().is_zero() {
             Err(io::Error::new(io::ErrorKind::TimedOut, "Plazo agotado."))
         } else {
             Ok(())
@@ -80,26 +108,39 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
     })
 }
 
-/// Color temporal por USB. El plan solo contiene un cuadro ya construido.
+/// Color temporal por USB. El plan fija el origen del color y la duración.
 pub fn live(d: Device, plan: live::Plan) -> Result<live::Outcome, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    if plan.waits_for_enter() {
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            // Sin consola, la lectura termina enseguida y no se llega a enviar color.
+            let _ = io::stdin().read_line(&mut String::new());
+            stop.store(true, Ordering::Release);
+        });
+    }
     supervised(d, Route::Usb, LIVE_DEADLINE, move |file, deadline| {
+        // Si no hay audio, falla antes de enviar nada.
+        let mut paint = plan.paint()?;
         let mut link = UsbLive {
             file,
             deadline,
-            frame: &plan.frame,
             start: Instant::now(),
             sent: 0,
+            verbose: !plan.waits_for_enter(),
+            stop,
         };
-        live::run(&mut link, &plan)
+        live::run(&mut link, &plan, &mut paint)
     })
 }
 
 struct UsbLive<'a> {
     file: &'a mut File,
     deadline: &'a Deadline,
-    frame: &'a live::Frame,
     start: Instant,
     sent: u32,
+    verbose: bool,
+    stop: Arc<AtomicBool>,
 }
 
 impl Link for UsbLive<'_> {
@@ -107,19 +148,24 @@ impl Link for UsbLive<'_> {
         ask(self.file, Route::Usb, req, self.deadline)
     }
 
-    fn show(&mut self) -> Result<(), String> {
-        let bytes = self.frame.checked()?;
+    fn show(&mut self, frame: &live::Frame) -> Result<(), String> {
+        let bytes = frame.checked()?;
         let at = self.start.elapsed();
         set_feature(self.file, bytes, self.deadline).map_err(|e| e.to_string())?;
         self.sent += 1;
-        eprintln!(
-            "TX USB Live {:>2} a los {} ms, {} ms de envío {:02X?}…",
-            self.sent,
-            at.as_millis(),
-            (self.start.elapsed() - at).as_millis(),
-            &bytes[..11]
-        );
-        Ok(())
+        // En modo continuo solo se registra el primero, para no llenar la consola.
+        if self.verbose || self.sent == 1 {
+            eprintln!(
+                "\rTX USB Live {:>3} a los {} ms, {} ms de envío {:02X?}…",
+                self.sent,
+                at.as_millis(),
+                (self.start.elapsed() - at).as_millis(),
+                &bytes[..11]
+            );
+        }
+        self.deadline
+            .renew(LIVE_DEADLINE)
+            .map_err(|e| e.to_string())
     }
 
     fn pause(&mut self, duration: Duration) -> Result<(), String> {
@@ -128,6 +174,10 @@ impl Link for UsbLive<'_> {
 
     fn clock(&self) -> Duration {
         self.start.elapsed()
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
     }
 }
 
@@ -159,11 +209,7 @@ fn supervised<T: Send + 'static>(
 ) -> Result<T, String> {
     let lock = single_session()?;
     let (tx, rx) = mpsc::sync_channel(1);
-    let end = Instant::now() + limit;
-    let deadline = Arc::new(Deadline {
-        end,
-        cancelled: AtomicBool::new(false),
-    });
+    let deadline = Arc::new(Deadline::new(limit));
     let worker_deadline = Arc::clone(&deadline);
     let worker = thread::spawn(move || {
         let _lock = lock;
@@ -172,7 +218,14 @@ fn supervised<T: Send + 'static>(
             .and_then(|mut file| work(&mut file, &worker_deadline));
         let _ = tx.send(result);
     });
-    match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+    let received = loop {
+        match rx.recv_timeout(deadline.remaining()) {
+            // El plazo se renovó mientras se esperaba.
+            Err(mpsc::RecvTimeoutError::Timeout) if !deadline.remaining().is_zero() => (),
+            other => break other,
+        }
+    };
+    match received {
         Ok(result) => {
             worker
                 .join()
@@ -312,19 +365,25 @@ mod tests {
 
     #[test]
     fn cancelled_or_expired_session_prevents_further_io() {
-        let active = Deadline {
-            end: Instant::now() + DEADLINE,
-            cancelled: AtomicBool::new(false),
-        };
+        let active = Deadline::new(DEADLINE);
         assert!(active.check().is_ok());
         assert!(active.pause(DEADLINE).is_err());
         active.cancelled.store(true, Ordering::Release);
         assert!(active.check().is_err());
         assert!(active.pause(Duration::ZERO).is_err());
-        let expired = Deadline {
-            end: Instant::now(),
-            cancelled: AtomicBool::new(false),
-        };
+        assert!(active.renew(DEADLINE).is_err());
+        let expired = Deadline::new(Duration::ZERO);
         assert!(expired.check().is_err());
+        assert!(expired.renew(DEADLINE).is_err());
+        assert!(expired.check().is_err());
+    }
+
+    #[test]
+    fn accepted_frames_renew_only_a_live_session() {
+        let session = Deadline::new(DEADLINE);
+        assert!(session.remaining() <= DEADLINE);
+        session.renew(LIVE_DEADLINE).unwrap();
+        assert!(session.remaining() > DEADLINE);
+        assert!(session.pause(Duration::ZERO).is_ok());
     }
 }

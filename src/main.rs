@@ -1,3 +1,4 @@
+mod audio;
 mod backup;
 mod device;
 mod lighting;
@@ -23,6 +24,8 @@ const HELP: &str = "chofikeyboard — diagnóstico del K673 en Windows
   compare  <primero.json> <segundo.json>      Compara dos respaldos sin HID
   live     \"#FF0055\" [--dry-run]             Simula el color temporal USB
   live     \"#FF0055\" <respaldo-usb.json> --confirm   Color temporal, 3 s como máximo
+  pulse    <volumen|nivel> [--dry-run]        Muestra 10 s de color según el audio, sin teclado
+  pulse    <volumen|nivel> <respaldo-usb.json> --confirm   Lo envía por USB hasta pulsar Enter
   color    \"#FF0055\" --dry-run              Simula un color fijo con datos ficticios
 Nada se envía sin --confirm. Ningún comando escribe el perfil.";
 
@@ -132,7 +135,7 @@ fn confirmed_live(plan: live::Plan) -> Result<(), String> {
     let devices = windows::devices().map_err(|e| e.to_string())?;
     let selected = device::select(&devices, Route::Usb)?;
     println!("{selected}");
-    println!("{}", live::WARNING);
+    println!("{}", plan.notice());
     let outcome = transport::live(selected.clone(), plan)?;
     if outcome.clean() {
         println!("{outcome}");
@@ -140,6 +143,34 @@ fn confirmed_live(plan: live::Plan) -> Result<(), String> {
     } else {
         Err(outcome.to_string())
     }
+}
+
+/// Lee el audio y calcula colores, sin abrir el teclado.
+#[cfg(windows)]
+fn preview_audio(mode: audio::Mode) -> Result<(), String> {
+    let meter = audio::Meter::open()?;
+    let mut follower = audio::Follower::new(mode);
+    println!("SIMULACIÓN · azul 0, verde 50, rojo 100 · sin abrir dispositivos");
+    for tick in 0..100 {
+        let reading = meter.read()?;
+        let [r, g, b] = follower.color(reading);
+        if tick % 5 == 0 {
+            println!("  {reading}  #{r:02X}{g:02X}{b:02X}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    println!("0 informes enviados.");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn preview_audio(_: audio::Mode) -> Result<(), String> {
+    Err("El audio requiere Windows.".into())
+}
+
+fn usb_backup(path: &str) -> Result<profile::Profile, String> {
+    backup::verify(std::path::Path::new(path))
+        .map_err(|e| format!("Respaldo no válido. Sin envío. {e}"))
 }
 
 #[cfg(not(windows))]
@@ -196,9 +227,15 @@ fn run(args: &[String]) -> Result<(), String> {
             live::preview(color)?;
         }
         [command, color, path, flag] if command == "live" && flag == "--confirm" => {
-            let expected = backup::verify(std::path::Path::new(path))
-                .map_err(|e| format!("Respaldo no válido. Sin envío. {e}"))?;
-            return confirmed_live(live::Plan::new(color, expected)?);
+            return confirmed_live(live::Plan::color(color, usb_backup(path)?)?);
+        }
+        [command, mode] if command == "pulse" => preview_audio(audio::Mode::parse(mode)?)?,
+        [command, mode, flag] if command == "pulse" && flag == "--dry-run" => {
+            preview_audio(audio::Mode::parse(mode)?)?;
+        }
+        [command, mode, path, flag] if command == "pulse" && flag == "--confirm" => {
+            let mode = audio::Mode::parse(mode)?;
+            return confirmed_live(live::Plan::audio(mode, usb_backup(path)?)?);
         }
         _ => return Err(format!("Comando no admitido.\n{HELP}")),
     }
@@ -231,6 +268,11 @@ mod tests {
             vec!["live", "#FF0055", "no-existe.json", "--confirm"],
             vec!["live", "#FF0055", "a.json", "--confirm", "--confirm"],
             vec!["live", "rojo"],
+            vec!["pulse"],
+            vec!["pulse", "todo"],
+            vec!["pulse", "volumen", "--confirm"],
+            vec!["pulse", "volumen", "no-existe.json", "--confirm"],
+            vec!["pulse", "nivel", "--dry-run", "--confirm"],
             vec!["info", "--query"],
             vec!["off"],
             vec!["identify", "--confirm"],

@@ -1,6 +1,6 @@
 # Avisos de terceros
 
-Las dependencias de la compilación de Windows x64 se incluyen bajo la opción MIT. Los paquetes con el mismo aviso comparten sección. Véase [Cargo.lock](Cargo.lock) para las versiones resueltas.
+Las dependencias de la compilación de Windows x64 se incluyen bajo la opción MIT. Los paquetes con el mismo aviso comparten sección. Véase [Cargo.lock](Cargo.lock) para las versiones resueltas. Los paquetes `windows-implement`, `windows-interface`, `syn`, `quote`, `proc-macro2` y `unicode-ident` solo intervienen al compilar y no forman parte del ejecutable.
 
 ## block-buffer v0.10.4
 
@@ -314,7 +314,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## windows_x86_64_gnu v0.53.1, windows-sys v0.60.2, windows-targets v0.53.5
+## windows v0.58.0, windows_x86_64_gnu v0.52.6 y v0.53.1, windows-core v0.58.0, windows-result v0.2.0, windows-strings v0.1.0, windows-sys v0.60.2, windows-targets v0.52.6 y v0.53.5
 
 ```text
     MIT License
