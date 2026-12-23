@@ -175,6 +175,7 @@ Se termina con Enter, igual que `pulse`, pero no tiene límite de tiempo. Cerrar
 - [src/engine.rs](../src/engine.rs) enciende y apaga las luces en segundo plano y guarda los ajustes.
 - [src/control.rs](../src/control.rs) contiene los ajustes y el estado que comparten la interfaz y el hilo que transmite.
 - [src/cli.rs](../src/cli.rs) interpreta los argumentos de la línea de comandos y separa simulación e inspección.
+- [src/console.rs](../src/console.rs) muestra los mensajes de diagnóstico solo en la línea de comandos.
 - [src/device.rs](../src/device.rs) define las identidades candidatas y las reglas de selección.
 - [src/windows.rs](../src/windows.rs) enumera dispositivos presentes con Configuration Manager y analiza descriptores con el parser HID de Windows.
 - [src/protocol.rs](../src/protocol.rs) valida las cinco consultas cerradas, sus respuestas y el orden de cada sesión, con pruebas simuladas.

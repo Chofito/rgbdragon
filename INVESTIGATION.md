@@ -382,4 +382,6 @@ La versión 0.7.0 añade una ventana con interruptor. **Falta probarla en el tec
 - **Sin respaldo previo.** La app exige la firma `0xBA` y un perfil válido, pero no lo compara con un archivo. Al apagar vuelve a leerlo y avisa si cambió algún byte. La línea de comandos conserva la comparación con el respaldo.
 - **Ajustes en marcha.** El modo, el fondo y la luz por tecla se pueden cambiar con las luces encendidas. Con la luz por tecla desactivada, el programa retira su suscripción a Raw Input y deja de recibir teclas.
 - **Fin ordenado.** Tanto el interruptor como el cierre de la ventana siguen los pasos conocidos, con 2 segundos más de color, 5 de silencio y relectura. Al cerrar, la ventana desaparece y el proceso termina unos 9 segundos después.
+- **Vista previa.** La ventana dibuja las 82 luces con el último cuadro que aceptó el teclado. Con las luces apagadas muestra el efecto con música inventada, que nunca se envía.
+- **Primera revisión.** Neon Extra revisó solo el texto y la bloqueó antes de cualquier prueba real. Un fallo durante el apagado podía mostrarse como un final normal, y abrir o cerrar la escucha de teclas podía detener el envío. Se corrigieron sus seis hallazgos.
 - **Riesgo conocido.** Una tecla pulsada al volver el efecto normal todavía puede repetirse cerca de un segundo. La ventana lo advierte.
