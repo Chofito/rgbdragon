@@ -26,7 +26,19 @@ En PowerShell usa comillas para que `#` no inicie un comentario. La simulación 
 
 ## Compilar y probar
 
-Con [Rust estable](https://rust-lang.org/tools/install/) con soporte para la edición 2024 y su enlazador para Windows x64, desde la raíz del repositorio usa estos comandos.
+Con [Rust estable](https://rust-lang.org/tools/install/) para Windows x64 y soporte para la edición 2024, abre PowerShell en la raíz del repositorio. Si acabas de instalar Rust, reinicia el editor para que detecte Cargo.
+
+Si usas MSVC con las herramientas de compilación C++ de Visual Studio y el SDK de Windows, puedes pasar directamente a la compilación. Si falta el enlazador de Microsoft o Cargo encuentra el `link.exe` de Coreutils, puedes usar GNU para este proyecto. Ejecuta una sola vez en la carpeta del repositorio.
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+rustup override set stable-x86_64-pc-windows-gnu
+rustup show active-toolchain
+```
+
+La [selección por directorio de rustup](https://rust-lang.github.io/rustup/overrides.html) conserva la configuración predeterminada de los demás proyectos. Se revierte con `rustup override unset` desde esta carpeta.
+
+### Compilación y pruebas
 
 ```powershell
 cargo build --locked --release
@@ -35,14 +47,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-En la máquina de investigación se extrajo un compilador local Rust 1.100.1 para `x86_64-pc-windows-gnu`. Si no hay Rust en el PATH y existe `.tools\rust`, estas dos líneas habilitan la copia local solo en la sesión actual de PowerShell.
-
-```powershell
-$env:CARGO_HOME = "$PWD\.tools\cargo"
-$env:Path = "$PWD\.tools\rust\bin;$PWD\.tools\rust\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:Path"
-```
-
-Las pruebas no necesitan hardware. Las carpetas `.tools`, `.reference` y `target` quedan fuera de Git. El ejecutable de desarrollo no está firmado ni validado en otros equipos.
+Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan fuera de Git. El ejecutable de desarrollo no está firmado ni validado en otros equipos.
 
 ## Organización
 
