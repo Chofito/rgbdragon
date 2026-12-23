@@ -1,0 +1,7 @@
+/.reference/
+/.tools/
+/target/
+/captures/
+/backups/
+*.log
+*.pcap*
