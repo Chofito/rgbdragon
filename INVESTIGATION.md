@@ -372,3 +372,14 @@ El propietario pidió un comando que siga el volumen del equipo y termine cuando
 - **Comprobado sin teclado.** La vista previa siguió música real y los colores de la portada. Windows aceptó la suscripción de teclas.
 - **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salió la protección ante paquetes de audio vacíos. Un corte repentino mientras se escribe, por ejemplo por un error USB, no tiene los 2 segundos de margen y podría repetir una tecla.
 - **Ajuste de la 0.6.1.** Las barras apenas se distinguían en la foto. Pasaron de 16 a 8, cada una se estira entre su mínimo y su máximo recientes, el fondo bajó del 20 % al 5 % y el volumen de Windows limita la altura. No cambia nada de lo que se envía por HID, salvo los colores.
+
+## Fase 2F
+
+### App con ventana
+
+La versión 0.7.0 añade una ventana con interruptor. **Falta probarla en el teclado real.** El cuadro, la cabecera, el ritmo y las consultas son los de las fases anteriores. No hay operaciones HID nuevas.
+
+- **Sin respaldo previo.** La app exige la firma `0xBA` y un perfil válido, pero no lo compara con un archivo. Al apagar vuelve a leerlo y avisa si cambió algún byte. La línea de comandos conserva la comparación con el respaldo.
+- **Ajustes en marcha.** El modo, el fondo y la luz por tecla se pueden cambiar con las luces encendidas. Con la luz por tecla desactivada, el programa retira su suscripción a Raw Input y deja de recibir teclas.
+- **Fin ordenado.** Tanto el interruptor como el cierre de la ventana siguen los pasos conocidos, con 2 segundos más de color, 5 de silencio y relectura. Al cerrar, la ventana desaparece y el proceso termina unos 9 segundos después.
+- **Riesgo conocido.** Una tecla pulsada al volver el efecto normal todavía puede repetirse cerca de un segundo. La ventana lo advierte.

@@ -109,8 +109,13 @@ impl Control {
         self.update(|s| s.phase = phase);
     }
 
+    /// El cambio de fase es inmediato, para que quien pulsa vea la respuesta.
     pub fn request_stop(&self) {
+        let mut status = lock(&self.status);
         self.stop.store(true, Ordering::Release);
+        if matches!(status.phase, Phase::Starting | Phase::On) {
+            status.phase = Phase::Stopping;
+        }
     }
 
     pub fn stop_requested(&self) -> bool {
@@ -147,6 +152,7 @@ mod tests {
     fn a_session_starts_once_and_forgets_the_previous_stop() {
         let control = Control::default();
         control.request_stop();
+        assert_eq!(control.status().phase, Phase::Off);
         assert!(control.begin());
         assert!(!control.stop_requested());
         assert!(!control.begin());
@@ -157,5 +163,7 @@ mod tests {
         assert_eq!(status.message.as_deref(), Some("motivo"));
         assert!(control.begin());
         assert_eq!(control.status().message, None);
+        control.request_stop();
+        assert_eq!(control.status().phase, Phase::Stopping);
     }
 }

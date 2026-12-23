@@ -68,9 +68,7 @@ impl Engine {
 
     /// Pide el final. El teclado tarda unos 9 segundos en quedar libre.
     pub fn turn_off(&self) {
-        if matches!(self.control.status().phase, Phase::Starting | Phase::On) {
-            self.control.request_stop();
-        }
+        self.control.request_stop();
     }
 
     /// Apaga y espera a que termine. Para usar al cerrar, ya sin ventana.
