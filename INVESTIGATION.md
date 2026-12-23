@@ -2,7 +2,7 @@
 
 **Windows 11 Pro x64, compilación 26300 · 23 de diciembre de 2026**
 
-**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. Las consultas de identidad funcionan en esta unidad. No se ha validado la configuración RGB. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta las consultas de la versión 0.2.
+**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. El perfil de iluminación se leyó y respaldó por ambas conexiones. No se ha cambiado ningún ajuste ni se ha validado la escritura de color. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta la identificación y la [Fase 2B](#fase-2b), el perfil y el estado del modo Live.
 
 ## Dictamen de la Fase 1
 
@@ -110,6 +110,8 @@ Los siguientes detalles describen [HIDTransport.swift](https://github.com/A7ALAB
 Los números de comandos de la tabla son decimales. Por ejemplo, la consulta 73 es `0x49` y no guarda relación con la firma `0x73`. Ni siquiera una consulta de estado es pasiva. Swift primero entrega un Output y espera uno o más Input. Sus lecturas por bloques se reintentan desde el inicio si hay huecos. En escritura espera respuesta por fragmento y puede reintentar. No valida la suma recibida ni comprueba por completo el índice y el contenido del acuse. No se adoptan esos reintentos de escritura en un teclado principal.
 
 ### Suma de control sin resolver
+
+*Actualización. La [Fase 2B](#suma-de-recepción-resuelta) resolvió el sentido de recepción. El de transmisión sigue abierto.*
 
 [Swift, línea 217](https://github.com/A7ALABS/redragon-k673-macos/blob/86ff84757449a07c5f917116f9f451380caf862e/Sources/K673Kit/Keyboard.swift#L217) suma `p[0]` hasta `p[17]` inclusive, módulo 256. El byte `p[18]` queda fuera pese a contener el último dato de un fragmento completo. La [investigación independiente para Windows](https://github.com/mmaatteusz/redragon-k673-pro-protocol/blob/5875b97c0433a70697eb6c0590544ff0682cfb44/docs/protocol.md) incluye `p[18]`.
 
@@ -229,3 +231,69 @@ Un éxito con la pausa larga no demuestra que la pausa corta causara el primer f
 Las tramas anteriores se registraron en la aplicación, no en una captura física del bus. Los [ensayos de protocolo](src/protocol.rs) reproducen el enlace activo, las dos respuestas de identidad y el primer tiempo agotado. El ensayo USB rellena con ceros los bytes no registrados. Los ensayos no abren dispositivos. Las revisiones textuales de Neon Extra y Opus 5.6 High precedieron a las consultas. Se reforzó el aislamiento de la colección y se añadió cancelación con comprobación de plazo antes de cada envío y lectura.
 
 No se solicitó ni se escribió el perfil, la paleta, los píxeles, la matriz, las macros ni el firmware. El siguiente hito sería una lectura controlada del perfil BA y la comprobación de que se puede respaldar íntegramente, con autorización aparte. No se deduce de la firma común que sean intercambiables los comandos entre cable y radio ni que el modo Música sea temporal.
+
+## Fase 2B
+
+### Lectura y respaldo del perfil
+
+El propietario autorizó consultar el perfil. Se añadieron dos solicitudes a la lista cerrada, una por conexión. Cada sesión confirma antes la firma `0xBA`, hace dos lecturas separadas por un segundo y guarda un JSON solo si ambas son válidas e iguales. Un fallo detiene la sesión sin reenvíos. El 23 de diciembre de 2026 se ejecutó una sesión por radio y otra por cable, ambas correctas al primer intento.
+
+```text
+2.4 GHz  TX  13 44 01 (+ 16 ceros) 58     RX  10 fragmentos, 9 de 14 bytes y 1 de 2
+USB      TX  06 84 00 00 01 00 80 00 (+ 512 ceros)
+         RX  06 84 00 00 01 00 80 00 (+ 128 bytes de perfil)
+```
+
+En ambas conexiones el perfil termina en `5A A5`. [A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/blob/86ff84757449a07c5f917116f9f451380caf862e/Sources/K673Kit/Keyboard.swift#L53-L118) documenta estos campos para el receptor. Los valores leídos fueron los mismos por cable.
+
+| Posición | Valor | Interpretación |
+| --- | --- | --- |
+| 9 | `00` | Sin colores personalizados |
+| 10 | `0C` | Efecto 12, Reaction |
+| 24 | `06` | Reposo a los 180 segundos |
+| 80 | `04` | Brillo 4 de 4 para Reaction |
+| 81 | `47` | Velocidad 4 de 4 y selector multicolor |
+
+La interpretación no se contrastó con el programa de Redragon. **Los dos perfiles coinciden en 127 de 128 bytes.** La posición 14 vale `01` por radio y `00` por USB. No aparece documentada en las fuentes consultadas. Podría depender de la conexión, pero solo hay una muestra de cada una. Hasta aclararlo, un respaldo tomado por una conexión no debe escribirse por la otra.
+
+El respaldo cubre solo este bloque. No se leyeron la paleta, los colores por posición, la matriz ni las macros.
+
+### Suma de recepción resuelta
+
+Cinco de los diez fragmentos recibidos por radio llevan un valor distinto de cero en `p[18]` y permiten distinguir las dos fórmulas.
+
+| Fragmento | `p[18]` | Suma recibida | Suma de `p[0]` a `p[17]` | Suma de `p[0]` a `p[18]` |
+| ---: | --- | --- | --- | --- |
+| 4 | `47` | `33` | `EC` | `33` |
+| 5 | `47` | `81` | `3A` | `81` |
+| 6 | `47` | `82` | `3B` | `82` |
+| 7 | `44` | `89` | `45` | `89` |
+| 8 | `04` | `35` | `31` | `35` |
+
+**En recepción, la suma incluye `p[18]`.** Las dos lecturas dieron los mismos valores, que quedan como [prueba de regresión](tests/protocol_evidence.rs). El resultado coincide con la investigación independiente para Windows y no con la fórmula que Swift usa al transmitir. No demuestra qué fórmula exige el teclado en una escritura por radio, ni si la comprueba. Todas las solicitudes enviadas hasta ahora tienen `p[18] = 0`.
+
+### Modo Live en la variante BA
+
+Se compararon las dos implementaciones con más evidencia. Ambas envían el mismo Feature de 520 bytes por `MI_01 COL06`, con cabecera `06 08 00 00 01 00 7A 01` y 378 bytes RGB intercalados.
+
+| | [Steammaker212](https://github.com/Steammaker212/signalrgb-redragon-k673rgb-pro/blob/b69be69acacdf5b06447a065d19beac2211fcbce/README.md), `0x73` | [Nicx-ARG](https://github.com/Nicx-ARG/k673-tray/blob/9d343f75470cf76a41299674dd0db4ca073e7364/src/proto.rs), `0xBA` |
+| --- | --- | --- |
+| Antes de transmitir | Nada | Escribe el perfil con `[9] = 01`, `[10] = 15` y `[59] = 47`, en hexadecimal |
+| Al terminar | Deja de enviar y vuelve el efecto anterior | Escribe el perfil original y lo relee |
+| Persistencia del cuadro | Su autor afirma que no se guarda en la memoria flash | El código lo describe como volátil |
+| Ritmo | 10 cuadros por segundo. Por encima de unos 15 su teclado dejó de mostrarlos | 30 por defecto. Su autor no ha medido el rendimiento a 45 o 60 |
+
+En esta unidad `[59]` ya vale `47`, así que el cambio de Nicx-ARG afectaría a dos bytes, 9 y 10. **No se encontró evidencia de qué hace un teclado `0xBA` al recibir cuadros sin ese cambio previo.** Nicx-ARG siempre modifica el perfil y no explica si es imprescindible.
+
+Su repositorio no declara una licencia y cita como fuente del protocolo a HIDra, con GPL-3.0. Se usan los datos del protocolo como referencia, sin copiar código.
+
+### Siguiente prueba propuesta
+
+Conviene hacer la primera prueba de color por USB. Cada cuadro cabe en un solo informe, sin fragmentos ni suma de control, así que no depende de la duda pendiente en la transmisión por radio. Cada etapa requiere autorización independiente.
+
+1. **Cuadros temporales sin tocar el perfil.** Leer el perfil y compararlo con el respaldo USB, enviar un color uniforme a 10 cuadros por segundo durante tres segundos, detenerse y volver a leerlo. Si el color no aparece, terminar ahí. Si el perfil cambia, avisar y no escribir nada más.
+2. **Solo si la etapa 1 no muestra color.** Preparar el cambio de los bytes 9 y 10 con un respaldo USB reciente, restauración verificada y un plan para una desconexión a mitad de la prueba. Es una escritura de configuración que podría persistir.
+
+### Verificación y límites de la Fase 2B
+
+Neon Extra y Opus 5.6 High revisaron el texto del código antes de las consultas, sin ejecutar comandos. La comparación de respaldos se añadió después de esa revisión y no accede al teclado. Las pruebas automatizadas tampoco abren dispositivos. Las trazas proceden de la aplicación, no de una captura del bus. No se escribió el perfil, la paleta, los colores, la matriz, las macros ni el firmware.

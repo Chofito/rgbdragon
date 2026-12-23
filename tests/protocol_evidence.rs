@@ -34,3 +34,54 @@ fn a_full_block_must_include_the_last_partial_chunk() {
         assert_eq!(chunks.next_back().unwrap().len(), last);
     }
 }
+
+#[test]
+fn received_sums_on_the_owners_unit_include_the_last_data_byte() {
+    // Fase 2B, perfil BA leído por 2.4 GHz. Fragmentos con p[18] distinto de cero
+    // y la suma que envió el receptor. No prueba la regla de transmisión.
+    let observed: [(u8, u8, [u8; 14]); 5] = [
+        (
+            4,
+            0x33,
+            [
+                0xff, 0xff, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47,
+            ],
+        ),
+        (
+            5,
+            0x81,
+            [
+                0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47,
+            ],
+        ),
+        (
+            6,
+            0x82,
+            [
+                0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47, 0x04, 0x47,
+            ],
+        ),
+        (
+            7,
+            0x89,
+            [
+                0x07, 0x47, 0x07, 0x47, 0x07, 0x44, 0x07, 0x44, 0x07, 0x44, 0x07, 0x44, 0x07, 0x44,
+            ],
+        ),
+        (
+            8,
+            0x35,
+            [
+                0x07, 0x44, 0x07, 0x44, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
+            ],
+        ),
+    ];
+    for (index, sum, data) in observed {
+        let mut prefix = [0u8; 19];
+        prefix[..5].copy_from_slice(&[0x13, 0x44, 10, index, 14]);
+        prefix[5..].copy_from_slice(&data);
+        let (short, full) = sums(&prefix);
+        assert_eq!(full, sum);
+        assert_ne!(short, sum);
+    }
+}

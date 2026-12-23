@@ -1,13 +1,23 @@
 //! Únicas consultas permitidas. Sin campos editables ni operaciones de configuración.
 //! Radio según Keyboard.swift de A7ALABS (MIT). USB según las fuentes de INVESTIGATION.md.
 use crate::device::Route;
+use crate::profile::Profile;
 use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Probe,
+    Identify,
+    Profile,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Link,
     RadioIdentity,
     UsbIdentity,
+    RadioProfile,
+    UsbProfile,
 }
 
 const LINK: [u8; 20] = [
@@ -17,6 +27,17 @@ const RADIO_ID: [u8; 20] = [
     0x13, 5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x19,
 ];
 const USB_HEADER: [u8; 8] = [6, 0x82, 1, 0, 1, 0, 6, 0];
+const RADIO_PROFILE: [u8; 20] = [
+    0x13, 0x44, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x58,
+];
+const USB_PROFILE: [u8; 520] = {
+    let mut bytes = [0; 520];
+    bytes[0] = 6;
+    bytes[1] = 0x84;
+    bytes[4] = 1;
+    bytes[6] = 128;
+    bytes
+};
 const USB_ID: [u8; 520] = {
     let mut bytes = [0; 520];
     bytes[0] = 6;
@@ -30,8 +51,8 @@ const USB_ID: [u8; 520] = {
 impl Request {
     pub fn route(self) -> Route {
         match self {
-            Self::Link | Self::RadioIdentity => Route::Radio,
-            Self::UsbIdentity => Route::Usb,
+            Self::Link | Self::RadioIdentity | Self::RadioProfile => Route::Radio,
+            Self::UsbIdentity | Self::UsbProfile => Route::Usb,
         }
     }
 
@@ -40,6 +61,8 @@ impl Request {
             Self::Link => &LINK,
             Self::RadioIdentity => &RADIO_ID,
             Self::UsbIdentity => &USB_ID,
+            Self::RadioProfile => &RADIO_PROFILE,
+            Self::UsbProfile => &USB_PROFILE,
         }
     }
 
@@ -49,6 +72,14 @@ impl Request {
         }
         let valid = match self {
             Self::UsbIdentity => bytes[..8] == USB_HEADER && bytes[8..].iter().all(|&b| b == 0),
+            Self::UsbProfile => {
+                bytes[..8] == [6, 0x84, 0, 0, 1, 0, 128, 0] && bytes[8..].iter().all(|&b| b == 0)
+            }
+            Self::RadioProfile => {
+                bytes[..3] == [0x13, 0x44, 1]
+                    && bytes[3..19].iter().all(|&b| b == 0)
+                    && checksum_ok(bytes)
+            }
             Self::Link | Self::RadioIdentity => {
                 let command = if self == Self::Link { 7 } else { 5 };
                 bytes[..3] == [0x13, command, 1]
@@ -73,6 +104,7 @@ fn checksum_ok(bytes: &[u8]) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     Link(bool),
+    Profile(Profile),
     Identity {
         signature: [u8; 6],
         version_bytes: Option<[u8; 2]>,
@@ -82,6 +114,7 @@ pub enum Answer {
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Answer::Profile(p) => p.fmt(f),
             Answer::Link(true) => f.write_str("Enlace de 2.4 GHz activo."),
             Answer::Link(false) => f.write_str("Receptor presente, teclado sin enlace de 2.4 GHz."),
             Answer::Identity {
@@ -122,7 +155,10 @@ fn identity(bytes: &[u8], version_bytes: Option<[u8; 2]>) -> Result<Answer, Stri
     })
 }
 
-pub fn parse(req: Request, reply: &[u8]) -> Result<Answer, String> {
+fn parse(req: Request, reply: &[u8]) -> Result<Answer, String> {
+    if matches!(req, Request::RadioProfile | Request::UsbProfile) {
+        return Err("El perfil requiere dos bloques validados.".into());
+    }
     if req == Request::UsbIdentity {
         if reply.len() != 520 || reply[..8] != USB_HEADER {
             return Err("Respuesta USB sin la cabecera de identidad esperada.".into());
@@ -144,6 +180,36 @@ pub fn parse(req: Request, reply: &[u8]) -> Result<Answer, String> {
         return Err("Longitud de identidad de radio inesperada.".into());
     }
     identity(&reply[5..11], Some([reply[13], reply[14]]))
+}
+
+/// No se lee el perfil de variantes no verificadas ni se repite una consulta fallida.
+pub fn session(
+    route: Route,
+    action: Action,
+    mut exchange: impl FnMut(Request) -> Result<Vec<u8>, String>,
+) -> Result<Answer, String> {
+    let result = run(route, action != Action::Probe, &mut exchange)?;
+    if action != Action::Profile {
+        return Ok(result);
+    }
+    match result {
+        Answer::Identity {
+            signature: crate::profile::BA,
+            ..
+        } => (),
+        Answer::Link(false) => return Err("Receptor sin enlace. Perfil omitido.".into()),
+        _ => return Err("Solo se admite la variante BA para respaldos.".into()),
+    }
+    let req = match route {
+        Route::Usb => Request::UsbProfile,
+        Route::Radio => Request::RadioProfile,
+    };
+    let first = crate::profile::decode(route, &exchange(req)?)?;
+    let second = crate::profile::decode(route, &exchange(req)?)?;
+    if first != second {
+        return Err("Las dos lecturas no coinciden. Sin respaldo.".into());
+    }
+    Ok(Answer::Profile(first))
 }
 
 /// Un intercambio por solicitud. La misma sesión de radio debe confirmar el enlace.
@@ -180,7 +246,13 @@ mod tests {
 
     #[test]
     fn only_exact_requests_on_their_own_route() {
-        for req in [Request::Link, Request::RadioIdentity, Request::UsbIdentity] {
+        for req in [
+            Request::Link,
+            Request::RadioIdentity,
+            Request::UsbIdentity,
+            Request::RadioProfile,
+            Request::UsbProfile,
+        ] {
             assert!(req.validate(req.route(), req.frame()).is_ok());
             for route in [Route::Usb, Route::Radio] {
                 assert_eq!(
@@ -288,11 +360,90 @@ mod tests {
             match req {
                 Request::Link => Ok(status(true)),
                 Request::RadioIdentity => Err("timeout".into()),
-                Request::UsbIdentity => panic!(),
+                _ => panic!(),
             }
         });
         assert_eq!(log, [Request::Link, Request::RadioIdentity]);
         assert_eq!(result, Err("timeout".into()));
+    }
+
+    #[test]
+    fn profile_stops_at_failure_or_non_ba_identity() {
+        for (model, expected) in [(0xba, 2), (0x73, 1)] {
+            let mut log = vec![];
+            let result = session(Route::Usb, Action::Profile, |req| {
+                log.push(req);
+                if req == Request::UsbIdentity {
+                    let mut id = USB_ID.to_vec();
+                    id[8] = 3;
+                    id[13] = model;
+                    Ok(id)
+                } else {
+                    assert_eq!(req, Request::UsbProfile);
+                    Err("timeout".into())
+                }
+            });
+            assert!(result.is_err());
+            assert_eq!(log.len(), expected);
+        }
+    }
+
+    #[test]
+    fn require_identical_radio_profiles_including_unchecked_bytes() {
+        for change in [false, true] {
+            let mut log = vec![];
+            let result = session(Route::Radio, Action::Profile, |q| {
+                log.push(q);
+                match q {
+                    Request::Link => Ok(status(true)),
+                    Request::RadioIdentity => Ok(vec![
+                        0x13, 5, 1, 0, 10, 3, 0, 0, 0, 0, 0xba, 0, 0, 0x10, 0, 0, 0, 0, 0, 0xf0,
+                    ]),
+                    Request::RadioProfile => {
+                        let mut data = [1; 128];
+                        if log.len() == 4 && change {
+                            data[13] = 2;
+                        }
+                        Ok(crate::profile::simulated_radio(&data, false))
+                    }
+                    _ => panic!(),
+                }
+            });
+            assert_eq!(
+                log,
+                [
+                    Request::Link,
+                    Request::RadioIdentity,
+                    Request::RadioProfile,
+                    Request::RadioProfile
+                ]
+            );
+            assert_eq!(result.is_ok(), !change);
+        }
+    }
+
+    #[test]
+    fn two_usb_profiles_follow_ba_identity() {
+        let mut log = vec![];
+        let answer = session(Route::Usb, Action::Profile, |q| {
+            log.push(q);
+            let mut reply = q.frame().to_vec();
+            match q {
+                Request::UsbIdentity => reply[8..14].copy_from_slice(&crate::profile::BA),
+                Request::UsbProfile => reply[134..136].copy_from_slice(&[0x5a, 0xa5]),
+                _ => panic!(),
+            }
+            Ok(reply)
+        });
+        assert!(matches!(answer, Ok(Answer::Profile(_))));
+        assert_eq!(
+            log,
+            [
+                Request::UsbIdentity,
+                Request::UsbProfile,
+                Request::UsbProfile
+            ]
+        );
     }
 
     #[test]

@@ -1,5 +1,7 @@
+mod backup;
 mod device;
 mod lighting;
+mod profile;
 mod protocol;
 #[cfg(windows)]
 mod transport;
@@ -7,6 +9,7 @@ mod transport;
 mod windows;
 
 use device::Route;
+use protocol::{Action, Request};
 use std::process::ExitCode;
 
 const HELP: &str = "chofikeyboard — diagnóstico del K673 en Windows
@@ -14,6 +17,9 @@ const HELP: &str = "chofikeyboard — diagnóstico del K673 en Windows
   info      Contrasta los informes del receptor con la referencia
   probe    <2.4g|usb> [--dry-run|--confirm]    Enlace por radio o presencia USB pasiva
   identify <2.4g|usb> [--dry-run|--confirm]    Firma por el transporte indicado
+  profile  <2.4g|usb> [--dry-run|--confirm]    Lee dos veces y respalda el perfil BA
+  verify   <respaldo.json>                    Verificación local sin HID
+  compare  <primero.json> <segundo.json>      Compara dos respaldos sin HID
   color \"#FF0055\" --dry-run   Simula un color fijo con datos ficticios
   color \"#FF0055\" --dry-run --live   Simula un cuadro temporal USB en memoria
 Las consultas se simulan salvo con --confirm. No se pueden modificar ajustes.";
@@ -43,52 +49,84 @@ fn diagnose(args: &[String]) -> Result<(), String> {
         Some("usb") => Route::Usb,
         _ => return Err("Indica exactamente un transporte: 2.4g o usb.".into()),
     };
-    let identify = args[0] == "identify";
+    let action = match args[0].as_str() {
+        "profile" => Action::Profile,
+        "identify" => Action::Identify,
+        "probe" => Action::Probe,
+        _ => return Err("Operación desconocida.".into()),
+    };
     match &args[2..] {
         [] => (),
         [flag] if flag == "--dry-run" => (),
-        [flag] if flag == "--confirm" => return confirmed(route, identify),
+        [flag] if flag == "--confirm" => return confirmed(route, action),
         _ => return Err("Parámetros inválidos. Sin envío.".into()),
     }
     println!("SIMULACIÓN · sin abrir dispositivos");
     match route {
         Route::Radio => {
             println!("Estado 2.4G {:02X?}", protocol::Request::Link.frame());
-            if identify {
+            if action != Action::Probe {
                 println!(
                     "Solo si hay enlace, pausa de 1 s y luego identidad {:02X?}",
                     protocol::Request::RadioIdentity.frame()
                 );
             }
         }
-        Route::Usb if identify => println!(
+        Route::Usb if action != Action::Probe => println!(
             "USB Feature {:02X?} + 512 ceros, después GetFeature 06",
             &protocol::Request::UsbIdentity.frame()[..8]
         ),
         Route::Usb => println!("USB: comprobar únicamente el descriptor local."),
     }
+    if action == Action::Profile {
+        println!("Solo tras confirmar la firma BA, dos lecturas sin reintentos.");
+        match route {
+            Route::Radio => println!(
+                "2.4G {:02X?} · 10 respuestas por lectura",
+                Request::RadioProfile.frame()
+            ),
+            Route::Usb => println!(
+                "USB Feature {:02X?} + 512 ceros y GetFeature 06",
+                &Request::UsbProfile.frame()[..8]
+            ),
+        }
+        println!("Se guardaría el perfil solo si las dos lecturas son válidas e iguales.");
+    }
     Ok(())
 }
 
 #[cfg(windows)]
-fn confirmed(route: Route, identify: bool) -> Result<(), String> {
+fn confirmed(route: Route, action: Action) -> Result<(), String> {
     let devices = windows::devices().map_err(|e| e.to_string())?;
     let selected = device::select(&devices, route)?;
     println!("{selected}");
-    if route == Route::Usb && !identify {
+    if route == Route::Usb && action == Action::Probe {
         println!("Colección USB presente. Inspección pasiva, sin informes.");
         return Ok(());
     }
-    let result = transport::query(selected.clone(), route, identify)?;
-    if identify && result == protocol::Answer::Link(false) {
+    let dir = std::path::Path::new("backups");
+    if action == Action::Profile {
+        backup::prepare(dir)
+            .map_err(|e| format!("Destino de respaldo no disponible. Sin envío. {e}"))?;
+    }
+    let result = transport::query(selected.clone(), route, action)?;
+    if action == Action::Identify && result == protocol::Answer::Link(false) {
         return Err(format!("{result} Se omitió la identidad."));
     }
     println!("{result}");
+    if let protocol::Answer::Profile(p) = &result {
+        let path = backup::save(dir, route, p)
+            .map_err(|e| format!("Perfil leído. Error al guardar el JSON. {e}"))?;
+        println!(
+            "Dos lecturas idénticas. Respaldo verificado: {}",
+            path.display()
+        );
+    }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn confirmed(_: Route, _: bool) -> Result<(), String> {
+fn confirmed(_: Route, _: Action) -> Result<(), String> {
     Err("La identificación requiere Windows.".into())
 }
 
@@ -103,7 +141,31 @@ fn run(args: &[String]) -> Result<(), String> {
         [arg] if matches!(arg.as_str(), "help" | "-h" | "--help") => println!("{HELP}"),
         [arg] if arg == "devices" => return inspect(false),
         [arg] if arg == "info" => return inspect(true),
-        [arg, ..] if arg == "identify" || arg == "probe" => return diagnose(args),
+        [arg, ..] if matches!(arg.as_str(), "identify" | "probe" | "profile") => {
+            return diagnose(args);
+        }
+        [arg, path] if arg == "verify" => {
+            let p = backup::verify(std::path::Path::new(path)).map_err(|e| e.to_string())?;
+            println!("Respaldo local válido. SHA-256 del perfil correcto.\n{p}");
+        }
+        [arg, left, right] if arg == "compare" => {
+            let a = backup::verify(std::path::Path::new(left))
+                .map_err(|e| format!("Primer archivo inválido. {e}"))?;
+            let b = backup::verify(std::path::Path::new(right))
+                .map_err(|e| format!("Segundo archivo inválido. {e}"))?;
+            let diffs = a.differences(&b);
+            println!("Ambos respaldos verificados localmente. Sin acceso HID.");
+            println!(
+                "Coinciden {} de 128 bytes. Índices desde cero, valores en hexadecimal.",
+                profile::BLOCK_SIZE - diffs.len()
+            );
+            for (i, first, second) in diffs {
+                println!("  [{i}] {first:02X} → {second:02X}");
+            }
+            println!(
+                "La comparación no autoriza una restauración ni demuestra que los perfiles sean intercambiables."
+            );
+        }
         [command, color, flag] if command == "color" && flag == "--dry-run" => {
             lighting::dry_run(color)?;
         }
@@ -149,6 +211,11 @@ mod tests {
             vec!["identify", "usb", "--dry-run", "--confirm"],
             vec!["identify", "2.4g", "--confirm", "--confirm"],
             vec!["identify", "usb", "--raw"],
+            vec!["profile", "usb", "--confirm", "--dry-run"],
+            vec!["profile", "--confirm"],
+            vec!["profile", "2.4g", "--apply"],
+            vec!["compare", "a.json", "b.json", "--confirm"],
+            vec!["verify", "a.json", "--confirm"],
         ] {
             assert!(run(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
         }

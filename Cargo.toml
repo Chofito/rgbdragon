@@ -1,10 +1,14 @@
 [package]
 name = "chofikeyboard"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
-description = "Inventario e identificación HID del Redragon UCAL K673 PRO en Windows"
+description = "Diagnóstico y respaldo de perfil del Redragon UCAL K673 PRO en Windows"
 publish = false
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60.2", features = [

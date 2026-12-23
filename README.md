@@ -2,9 +2,9 @@
 
 CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
 
-**La versión 0.2 puede enviar consultas de identificación con consentimiento explícito.** Los colores siguen siendo simulaciones. La CLI no puede leer ni guardar perfiles, cambiar la iluminación, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
+**La versión 0.3 puede identificar el teclado y respaldar su perfil de iluminación con consentimiento explícito.** Los colores siguen siendo simulaciones. La CLI no puede cambiar la iluminación, restaurar perfiles, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
 
-En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El modo Live de la variante `0x73` no se ha probado en este equipo.
+En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El [perfil de 128 bytes](INVESTIGATION.md#fase-2b) se leyó completo por ambas conexiones. El modo Live no se ha probado en este equipo.
 
 ## Uso en PowerShell
 
@@ -15,6 +15,8 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 .\target\release\chofikeyboard.exe info
 .\target\release\chofikeyboard.exe identify usb --dry-run
 .\target\release\chofikeyboard.exe identify 2.4g --dry-run
+.\target\release\chofikeyboard.exe profile usb --dry-run
+.\target\release\chofikeyboard.exe profile 2.4g --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run --live
 ```
@@ -30,7 +32,7 @@ En PowerShell usa comillas para que `#` no inicie un comentario. La simulación 
 
 ## Identificación por conexión
 
-Elige una sola ruta. `probe` e `identify` simulan por defecto, sin abrir dispositivos. Agregar `--confirm` autoriza exclusivamente la operación indicada en esa invocación. Antes de una consulta activa, cierra cualquier otro programa que controle el teclado. No cambies la conexión durante la consulta.
+Elige una sola ruta. `probe`, `identify` y `profile` simulan por defecto, sin abrir dispositivos. Agregar `--confirm` autoriza exclusivamente la operación indicada en esa invocación. Antes de una consulta activa, cierra cualquier otro programa que controle el teclado. No cambies la conexión durante la consulta.
 
 | Operación solicitada | Comportamiento con `--confirm` |
 | --- | --- |
@@ -38,14 +40,29 @@ Elige una sola ruta. `probe` e `identify` simulan por defecto, sin abrir disposi
 | `identify usb` | Solicita la firma con un Feature de 520 bytes y lee la respuesta. Es una operación activa aunque su finalidad sea consultar. |
 | `probe 2.4g` | Pregunta una vez por el estado de enlace al receptor. |
 | `identify 2.4g` | Comprueba el enlace en la misma sesión. Si está activo, espera un segundo y pide la firma. No es necesario ejecutar `probe` antes. |
+| `profile usb` o `profile 2.4g` | Identifica primero el teclado y continúa solo si la firma es `0xBA`. Lee el perfil dos veces y guarda un JSON si ambas lecturas son válidas e iguales. |
 
 Por ejemplo, `cargo run --release -- identify usb --confirm` ejecuta la consulta real por cable. Para identificar por radio, con el teclado ya enlazado al receptor, la invocación independiente es `cargo run --release -- identify 2.4g --confirm`.
 
 La CLI exige una sola colección candidata y las características observadas en este equipo. Al abrirla verifica de nuevo VID, PID, revisión USB y capacidades. Las revisiones permitidas son `2001` para el cable y `0102` para el receptor. No sustituye un transporte por otro ni repite envíos. Ante una respuesta inesperada, guarda el diagnóstico y revisa el motivo antes de volver a consultar.
 
-Las consultas activas tienen tres segundos de plazo y hasta 250 ms adicionales para cancelar E/S pendiente. La CLI usa un mutex local y abre sin compartir únicamente la colección de fabricante elegida durante la consulta. Las colecciones de escritura de texto, ratón y controles multimedia permanecen fuera de la operación. Si Windows informa de una infracción de uso compartido, no se envía nada.
+Las consultas activas tienen tres segundos de plazo, ocho en el caso de `profile`, y hasta 250 ms adicionales para cancelar E/S pendiente. La CLI usa un mutex local y abre sin compartir únicamente la colección de fabricante elegida durante la consulta. Las colecciones de escritura de texto, ratón y controles multimedia permanecen fuera de la operación. Si Windows informa de una infracción de uso compartido, no se envía nada.
 
-La consola muestra los informes de diagnóstico por stderr. En USB se resume el relleno del envío y se muestran solo los 14 primeros bytes de respuesta. La CLI no guarda archivos de registro automáticamente. Una firma coincidente no prueba que sea seguro escribir RGB.
+La consola muestra los informes de diagnóstico por stderr. En USB se resume el relleno del envío y se muestra solo el inicio de cada respuesta. La CLI no guarda archivos de registro automáticamente. Una firma coincidente no prueba que sea seguro escribir RGB.
+
+## Respaldo del perfil
+
+`profile` crea la carpeta `backups` en el directorio desde el que se ejecuta y comprueba que pueda escribir en ella antes de abrir el teclado. Nunca sobrescribe un archivo existente. La carpeta queda fuera de Git.
+
+```powershell
+cargo run --release -- profile usb --confirm
+cargo run --release -- verify backups\ARCHIVO.json
+cargo run --release -- compare backups\PRIMERO.json backups\SEGUNDO.json
+```
+
+`verify` y `compare` trabajan solo con archivos, sin abrir el teclado. `verify` valida el formato, la firma y el SHA-256, y muestra el efecto, el brillo, la velocidad y el tiempo de reposo según los campos documentados por A7ALABS. `compare` enumera los bytes que difieren.
+
+El respaldo contiene los 128 bytes del perfil. **No incluye la paleta, los colores por tecla, las macros ni las asignaciones de teclas.** Todavía no hay un comando para restaurarlo. Conserva un respaldo por conexión, porque en la unidad probada difieren en un byte de significado desconocido.
 
 ## Compilar y probar
 
@@ -77,7 +94,9 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/main.rs](src/main.rs) interpreta los argumentos y separa simulación e inspección.
 - [src/device.rs](src/device.rs) define las identidades candidatas y las reglas de selección.
 - [src/windows.rs](src/windows.rs) enumera dispositivos presentes con Configuration Manager y analiza descriptores con el parser HID de Windows.
-- [src/protocol.rs](src/protocol.rs) valida las tres consultas cerradas y sus respuestas, con pruebas simuladas.
+- [src/protocol.rs](src/protocol.rs) valida las cinco consultas cerradas, sus respuestas y el orden de cada sesión, con pruebas simuladas.
+- [src/profile.rs](src/profile.rs) reensambla, valida, interpreta y compara el perfil de 128 bytes.
+- [src/backup.rs](src/backup.rs) guarda y verifica los respaldos JSON.
 - [src/transport.rs](src/transport.rs) ejecuta el intercambio autorizado en la colección elegida y limita el tiempo de espera.
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
 - [tests/protocol_evidence.rs](tests/protocol_evidence.rs) reproduce los límites de la evidencia sobre integridad y fragmentación.
@@ -86,4 +105,4 @@ La aplicación no admite comandos arbitrarios. Una futura prueba real de ilumina
 
 ## Licencia y atribución
 
-[MIT](LICENSE). La estructura del perfil, la paleta y los índices de iluminación proceden de [K673 Control de A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/tree/86ff84757449a07c5f917116f9f451380caf862e), © 2026 A7ALABS. Se conserva su aviso MIT y el de las [dependencias de Windows](THIRD_PARTY_NOTICES.md). Las demás fuentes se usaron como referencias técnicas. No se incluyen archivos del fabricante, capturas externas ni código de plugins de terceros. Proyecto independiente de Redragon.
+[MIT](LICENSE). La estructura del perfil, la paleta y los índices de iluminación proceden de [K673 Control de A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/tree/86ff84757449a07c5f917116f9f451380caf862e), © 2026 A7ALABS. Se conserva su aviso MIT y el de las [dependencias](THIRD_PARTY_NOTICES.md). Las demás fuentes se usaron como referencias técnicas. No se incluyen archivos del fabricante, capturas externas ni código de plugins de terceros. Proyecto independiente de Redragon.

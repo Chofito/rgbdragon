@@ -1,6 +1,6 @@
-//! Transporte exclusivo de identificación. Sin API para enviar bytes arbitrarios.
+//! Transporte limitado a consultas. Sin API para enviar bytes arbitrarios.
 use crate::device::{Device, Route};
-use crate::protocol::{self, Answer, Request};
+use crate::protocol::{self, Action, Answer, Request};
 use crate::windows;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -12,7 +12,9 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Devices::HumanInterfaceDevice::{HidD_GetFeature, HidD_SetFeature};
+use windows_sys::Win32::Devices::HumanInterfaceDevice::{
+    HidD_FlushQueue, HidD_GetFeature, HidD_SetFeature,
+};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -26,6 +28,18 @@ struct Deadline {
 }
 
 impl Deadline {
+    fn pause(&self, duration: Duration) -> io::Result<()> {
+        self.check()?;
+        if self.end.saturating_duration_since(Instant::now()) <= duration {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Plazo insuficiente para la pausa. Sin envío adicional.",
+            ));
+        }
+        thread::sleep(duration);
+        self.check()
+    }
+
     fn check(&self) -> io::Result<()> {
         if self.cancelled.load(Ordering::Acquire) || Instant::now() >= self.end {
             Err(io::Error::new(io::ErrorKind::TimedOut, "Plazo agotado."))
@@ -52,10 +66,15 @@ fn single_session() -> Result<OwnedHandle, String> {
     Ok(lock)
 }
 
-pub fn query(d: Device, route: Route, identify: bool) -> Result<Answer, String> {
+pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> {
     let lock = single_session()?;
     let (tx, rx) = mpsc::sync_channel(1);
-    let end = Instant::now() + DEADLINE;
+    let end = Instant::now()
+        + if action == Action::Profile {
+            Duration::from_secs(8)
+        } else {
+            DEADLINE
+        };
     let deadline = Arc::new(Deadline {
         end,
         cancelled: AtomicBool::new(false),
@@ -66,11 +85,16 @@ pub fn query(d: Device, route: Route, identify: bool) -> Result<Answer, String> 
         let result = windows::open_verified(&d, route)
             .map_err(|e| e.to_string())
             .and_then(|mut file| {
-                protocol::run(route, identify, |req| {
-                    if req == Request::RadioIdentity {
-                        // Pausa entre las dos consultas, no un reintento.
-                        eprintln!("Enlace activo. Pausa de 1 s antes de la identidad.");
-                        thread::sleep(Duration::from_secs(1));
+                protocol::session(route, action, |req| {
+                    if matches!(
+                        req,
+                        Request::RadioIdentity | Request::RadioProfile | Request::UsbProfile
+                    ) {
+                        // Pausa entre consultas, sin reintentos.
+                        eprintln!("Pausa de 1 s antes de {req:?}.");
+                        worker_deadline
+                            .pause(Duration::from_secs(1))
+                            .map_err(|e| e.to_string())?;
                     }
                     exchange(&mut file, route, req, &worker_deadline).map_err(|e| e.to_string())
                 })
@@ -118,16 +142,16 @@ fn exchange(
     let frame = req.frame();
     req.validate(route, frame).map_err(io::Error::other)?;
     match req {
-        Request::UsbIdentity => {
+        Request::UsbIdentity | Request::UsbProfile => {
             let handle = file.as_raw_handle();
             eprintln!("TX USB Feature {:02X?} + 512 ceros", &frame[..8]);
             deadline.check()?;
             // SAFETY: se ha verificado Feature 520, ID 06. Búfer inmutable
-            // con la única consulta USB admitida, válido durante la llamada.
+            // con una consulta USB de la lista cerrada, válido durante la llamada.
             if !unsafe { HidD_SetFeature(handle, frame.as_ptr().cast(), frame.len() as u32) } {
                 return Err(io::Error::last_os_error());
             }
-            thread::sleep(Duration::from_millis(50));
+            deadline.pause(Duration::from_millis(50))?;
             let mut reply = vec![0u8; 520];
             reply[0] = 6;
             deadline.check()?;
@@ -135,13 +159,27 @@ fn exchange(
             if !unsafe { HidD_GetFeature(handle, reply.as_mut_ptr().cast(), reply.len() as u32) } {
                 return Err(io::Error::last_os_error());
             }
+            let shown = if req == Request::UsbIdentity { 14 } else { 8 };
             eprintln!(
-                "RX USB Feature [0..14] {:02X?} (resto omitido)",
-                &reply[..14]
+                "RX USB Feature [0..{shown}] {:02X?} (resto omitido)",
+                &reply[..shown]
             );
             Ok(reply)
         }
-        Request::Link | Request::RadioIdentity => {
+        Request::Link | Request::RadioIdentity | Request::RadioProfile => {
+            let packets = if req == Request::RadioProfile {
+                crate::profile::PACKETS
+            } else {
+                1
+            };
+            if req == Request::RadioProfile {
+                deadline.check()?;
+                // SAFETY: solo la cola de entrada de esta colección de fabricante
+                // ya verificada, exclusiva y con identidad BA en la misma sesión.
+                if !unsafe { HidD_FlushQueue(file.as_raw_handle()) } {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             eprintln!("TX 2.4G Output {frame:02X?}");
             deadline.check()?;
             // Una sola llamada. Una escritura parcial es terminal.
@@ -153,7 +191,8 @@ fn exchange(
                 frame.len()
             );
             // Notificaciones espontáneas del receptor pueden preceder a la respuesta.
-            for _ in 0..8 {
+            let mut received = Vec::with_capacity(20 * packets);
+            for _ in 0..packets + 7 {
                 deadline.check()?;
                 let mut reply = [0u8; 20];
                 if file.read(&mut reply)? != reply.len() {
@@ -163,8 +202,22 @@ fn exchange(
                     eprintln!("RX 2.4G notificación ajena omitida ({:02X})", reply[1]);
                     continue;
                 }
-                eprintln!("RX 2.4G Input {reply:02X?}");
-                return Ok(reply.to_vec());
+                if req == Request::RadioProfile {
+                    eprintln!(
+                        "RX 2.4G cabecera {:02X?} suma {:02X}",
+                        &reply[..5],
+                        reply[19]
+                    );
+                    if reply[..3] != [0x13, 0x44, 10] {
+                        return Err(io::Error::other("Respuesta de perfil ajena o rechazada."));
+                    }
+                } else {
+                    eprintln!("RX 2.4G Input {reply:02X?}");
+                }
+                received.extend_from_slice(&reply);
+                if received.len() == packets * 20 {
+                    return Ok(received);
+                }
             }
             Err(io::Error::other("Sin respuesta asociada. Sin reenvío."))
         }
@@ -182,8 +235,10 @@ mod tests {
             cancelled: AtomicBool::new(false),
         };
         assert!(active.check().is_ok());
+        assert!(active.pause(DEADLINE).is_err());
         active.cancelled.store(true, Ordering::Release);
         assert!(active.check().is_err());
+        assert!(active.pause(Duration::ZERO).is_err());
         let expired = Deadline {
             end: Instant::now(),
             cancelled: AtomicBool::new(false),
