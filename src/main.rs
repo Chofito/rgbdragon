@@ -1,6 +1,7 @@
 mod backup;
 mod device;
 mod lighting;
+mod live;
 mod profile;
 mod protocol;
 #[cfg(windows)]
@@ -20,9 +21,10 @@ const HELP: &str = "chofikeyboard — diagnóstico del K673 en Windows
   profile  <2.4g|usb> [--dry-run|--confirm]    Lee dos veces y respalda el perfil BA
   verify   <respaldo.json>                    Verificación local sin HID
   compare  <primero.json> <segundo.json>      Compara dos respaldos sin HID
-  color \"#FF0055\" --dry-run   Simula un color fijo con datos ficticios
-  color \"#FF0055\" --dry-run --live   Simula un cuadro temporal USB en memoria
-Las consultas se simulan salvo con --confirm. No se pueden modificar ajustes.";
+  live     \"#FF0055\" [--dry-run]             Simula el color temporal USB
+  live     \"#FF0055\" <respaldo-usb.json> --confirm   Color temporal, 3 s como máximo
+  color    \"#FF0055\" --dry-run              Simula un color fijo con datos ficticios
+Nada se envía sin --confirm. Ningún comando escribe el perfil.";
 
 #[cfg(windows)]
 fn inspect(info: bool) -> Result<(), String> {
@@ -125,6 +127,26 @@ fn confirmed(route: Route, action: Action) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn confirmed_live(plan: live::Plan) -> Result<(), String> {
+    let devices = windows::devices().map_err(|e| e.to_string())?;
+    let selected = device::select(&devices, Route::Usb)?;
+    println!("{selected}");
+    println!("{}", live::WARNING);
+    let outcome = transport::live(selected.clone(), plan)?;
+    if outcome.clean() {
+        println!("{outcome}");
+        Ok(())
+    } else {
+        Err(outcome.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+fn confirmed_live(_: live::Plan) -> Result<(), String> {
+    Err("El color temporal requiere Windows.".into())
+}
+
 #[cfg(not(windows))]
 fn confirmed(_: Route, _: Action) -> Result<(), String> {
     Err("La identificación requiere Windows.".into())
@@ -169,14 +191,14 @@ fn run(args: &[String]) -> Result<(), String> {
         [command, color, flag] if command == "color" && flag == "--dry-run" => {
             lighting::dry_run(color)?;
         }
-        [command, color, a, b]
-            if command == "color"
-                && matches!(
-                    (a.as_str(), b.as_str()),
-                    ("--dry-run", "--live") | ("--live", "--dry-run")
-                ) =>
-        {
-            lighting::preview_live(color)?;
+        [command, color] if command == "live" => live::preview(color)?,
+        [command, color, flag] if command == "live" && flag == "--dry-run" => {
+            live::preview(color)?;
+        }
+        [command, color, path, flag] if command == "live" && flag == "--confirm" => {
+            let expected = backup::verify(std::path::Path::new(path))
+                .map_err(|e| format!("Respaldo no válido. Sin envío. {e}"))?;
+            return confirmed_live(live::Plan::new(color, expected)?);
         }
         _ => return Err(format!("Comando no admitido.\n{HELP}")),
     }
@@ -204,6 +226,11 @@ mod tests {
             vec!["color", "#FF0055", "--apply"],
             vec!["color", "#FF0055", "--live"],
             vec!["color", "#FF0055", "--dry-run", "--apply"],
+            vec!["live", "#FF0055", "--confirm"],
+            vec!["live", "#FF0055", "--dry-run", "--confirm"],
+            vec!["live", "#FF0055", "no-existe.json", "--confirm"],
+            vec!["live", "#FF0055", "a.json", "--confirm", "--confirm"],
+            vec!["live", "rojo"],
             vec!["info", "--query"],
             vec!["off"],
             vec!["identify", "--confirm"],

@@ -7,7 +7,7 @@ struct Lighting {
     palette: [u8; 420],
 }
 
-fn parse_rgb(text: &str) -> Result<[u8; 3], &'static str> {
+pub fn parse_rgb(text: &str) -> Result<[u8; 3], &'static str> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Se esperaba un color RGB de seis dígitos hexadecimales, p. ej. #FF0055.");
@@ -61,33 +61,16 @@ pub fn dry_run(text: &str) -> Result<(), &'static str> {
 }
 
 // Complemento del conjunto de índices de Layout.swift, incluido el anillo (90).
-// La hipótesis USB usa tripletas RGB. No confundir con los tres planos de Custom.
+// Los cuadros Live por USB usan tripletas RGB. No confundir con los tres planos de Custom.
 const GAPS: [usize; 14] = [6, 23, 29, 41, 47, 70, 71, 75, 76, 77, 84, 85, 86, 87];
 
-fn live_pixels(rgb: [u8; 3]) -> [[u8; 3]; 126] {
+pub fn live_pixels(rgb: [u8; 3]) -> [[u8; 3]; 126] {
     let mut pixels = [[0; 3]; 126];
     pixels[..96].fill(rgb);
     for index in GAPS {
         pixels[index] = [0; 3];
     }
     pixels
-}
-
-/// Un solo cuadro en RAM, sin cabecera HID, temporizador, audio ni perfil.
-pub fn preview_live(text: &str) -> Result<(), &'static str> {
-    let pixels = live_pixels(parse_rgb(text)?);
-    let lit = pixels.iter().filter(|p| **p != [0; 3]).count();
-    println!("SIMULACIÓN USB LIVE · hipótesis para la variante 0x73 · sin acceso HID");
-    println!(
-        "1 cuadro RGB de {} bytes · 82 posiciones asignadas · {lit} con color distinto de negro",
-        size_of_val(&pixels)
-    );
-    for (name, index) in [("Esc", 0), ("F1", 12), ("Rueda", 90)] {
-        let [r, g, b] = pixels[index];
-        println!("  {name} [{index}] #{r:02X}{g:02X}{b:02X}");
-    }
-    println!("0 informes enviados. Sin audio ni cambios de perfil.");
-    Ok(())
 }
 
 fn diff<const N: usize>(label: &str, old: &[u8; N], new: &[u8; N]) {

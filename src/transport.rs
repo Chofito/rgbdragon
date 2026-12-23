@@ -1,5 +1,6 @@
-//! Transporte limitado a consultas. Sin API para enviar bytes arbitrarios.
+//! Transporte limitado a consultas y al cuadro Live. Sin API para enviar bytes arbitrarios.
 use crate::device::{Device, Route};
+use crate::live::{self, Link};
 use crate::protocol::{self, Action, Answer, Request};
 use crate::windows;
 use std::fs::File;
@@ -21,6 +22,8 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::core::w;
 
 const DEADLINE: Duration = Duration::from_secs(3);
+const PROFILE_DEADLINE: Duration = Duration::from_secs(8);
+const LIVE_DEADLINE: Duration = Duration::from_secs(12);
 
 struct Deadline {
     end: Instant,
@@ -67,14 +70,96 @@ fn single_session() -> Result<OwnedHandle, String> {
 }
 
 pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> {
+    let limit = if action == Action::Profile {
+        PROFILE_DEADLINE
+    } else {
+        DEADLINE
+    };
+    supervised(d, route, limit, move |file, deadline| {
+        protocol::session(route, action, |req| ask(file, route, req, deadline))
+    })
+}
+
+/// Color temporal por USB. El plan solo contiene un cuadro ya construido.
+pub fn live(d: Device, plan: live::Plan) -> Result<live::Outcome, String> {
+    supervised(d, Route::Usb, LIVE_DEADLINE, move |file, deadline| {
+        let mut link = UsbLive {
+            file,
+            deadline,
+            frame: &plan.frame,
+            start: Instant::now(),
+            sent: 0,
+        };
+        live::run(&mut link, &plan)
+    })
+}
+
+struct UsbLive<'a> {
+    file: &'a mut File,
+    deadline: &'a Deadline,
+    frame: &'a live::Frame,
+    start: Instant,
+    sent: u32,
+}
+
+impl Link for UsbLive<'_> {
+    fn ask(&mut self, req: Request) -> Result<Vec<u8>, String> {
+        ask(self.file, Route::Usb, req, self.deadline)
+    }
+
+    fn show(&mut self) -> Result<(), String> {
+        let bytes = self.frame.checked()?;
+        let at = self.start.elapsed();
+        set_feature(self.file, bytes, self.deadline).map_err(|e| e.to_string())?;
+        self.sent += 1;
+        eprintln!(
+            "TX USB Live {:>2} a los {} ms, {} ms de envío {:02X?}…",
+            self.sent,
+            at.as_millis(),
+            (self.start.elapsed() - at).as_millis(),
+            &bytes[..11]
+        );
+        Ok(())
+    }
+
+    fn pause(&mut self, duration: Duration) -> Result<(), String> {
+        self.deadline.pause(duration).map_err(|e| e.to_string())
+    }
+
+    fn clock(&self) -> Duration {
+        self.start.elapsed()
+    }
+}
+
+fn ask(
+    file: &mut File,
+    route: Route,
+    req: Request,
+    deadline: &Deadline,
+) -> Result<Vec<u8>, String> {
+    if matches!(
+        req,
+        Request::RadioIdentity | Request::RadioProfile | Request::UsbProfile
+    ) {
+        // Pausa entre consultas, sin reintentos.
+        eprintln!("Pausa de 1 s antes de {req:?}.");
+        deadline
+            .pause(Duration::from_secs(1))
+            .map_err(|e| e.to_string())?;
+    }
+    exchange(file, route, req, deadline).map_err(|e| e.to_string())
+}
+
+/// Ejecuta el trabajo en un hilo privado con un único handle, plazo y cancelación.
+fn supervised<T: Send + 'static>(
+    d: Device,
+    route: Route,
+    limit: Duration,
+    work: impl FnOnce(&mut File, &Deadline) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let lock = single_session()?;
     let (tx, rx) = mpsc::sync_channel(1);
-    let end = Instant::now()
-        + if action == Action::Profile {
-            Duration::from_secs(8)
-        } else {
-            DEADLINE
-        };
+    let end = Instant::now() + limit;
     let deadline = Arc::new(Deadline {
         end,
         cancelled: AtomicBool::new(false),
@@ -84,21 +169,7 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
         let _lock = lock;
         let result = windows::open_verified(&d, route)
             .map_err(|e| e.to_string())
-            .and_then(|mut file| {
-                protocol::session(route, action, |req| {
-                    if matches!(
-                        req,
-                        Request::RadioIdentity | Request::RadioProfile | Request::UsbProfile
-                    ) {
-                        // Pausa entre consultas, sin reintentos.
-                        eprintln!("Pausa de 1 s antes de {req:?}.");
-                        worker_deadline
-                            .pause(Duration::from_secs(1))
-                            .map_err(|e| e.to_string())?;
-                    }
-                    exchange(&mut file, route, req, &worker_deadline).map_err(|e| e.to_string())
-                })
-            });
+            .and_then(|mut file| work(&mut file, &worker_deadline));
         let _ = tx.send(result);
     });
     match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -133,6 +204,22 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
     }
 }
 
+fn set_feature(file: &File, bytes: &[u8], deadline: &Deadline) -> io::Result<()> {
+    deadline.check()?;
+    // SAFETY: colección con Feature 520 e ID 06 ya verificada. Búfer inmutable
+    // construido por una consulta cerrada o por Frame, válido durante la llamada.
+    if !unsafe {
+        HidD_SetFeature(
+            file.as_raw_handle(),
+            bytes.as_ptr().cast(),
+            bytes.len() as u32,
+        )
+    } {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn exchange(
     file: &mut File,
     route: Route,
@@ -145,12 +232,7 @@ fn exchange(
         Request::UsbIdentity | Request::UsbProfile => {
             let handle = file.as_raw_handle();
             eprintln!("TX USB Feature {:02X?} + 512 ceros", &frame[..8]);
-            deadline.check()?;
-            // SAFETY: se ha verificado Feature 520, ID 06. Búfer inmutable
-            // con una consulta USB de la lista cerrada, válido durante la llamada.
-            if !unsafe { HidD_SetFeature(handle, frame.as_ptr().cast(), frame.len() as u32) } {
-                return Err(io::Error::last_os_error());
-            }
+            set_feature(file, frame, deadline)?;
             deadline.pause(Duration::from_millis(50))?;
             let mut reply = vec![0u8; 520];
             reply[0] = 6;

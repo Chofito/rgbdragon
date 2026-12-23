@@ -2,7 +2,7 @@
 
 **Windows 11 Pro x64, compilación 26300 · 23 de diciembre de 2026**
 
-**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. El perfil de iluminación se leyó y respaldó por ambas conexiones. No se ha cambiado ningún ajuste ni se ha validado la escritura de color. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta la identificación y la [Fase 2B](#fase-2b), el perfil y el estado del modo Live.
+**Resultado actual.** USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`, identificada como PRO-MAX en los archivos del fabricante. El perfil de iluminación se leyó y respaldó por ambas conexiones. Un color temporal por USB se vio en el teclado sin escribir el perfil, pero durante la prueba una tecla se quedó repitiendo. **El modo Live no se considera apto para usarse mientras se escribe.** No se ha escrito ningún ajuste. Las secciones 1 a 8 conservan el diagnóstico histórico de la versión 0.1. La [Fase 2A](#fase-2a) documenta la identificación, la [Fase 2B](#fase-2b), el perfil, y la [Fase 2C](#fase-2c), el primer color real.
 
 ## Dictamen de la Fase 1
 
@@ -297,3 +297,46 @@ Conviene hacer la primera prueba de color por USB. Cada cuadro cabe en un solo i
 ### Verificación y límites de la Fase 2B
 
 Neon Extra y Opus 5.6 High revisaron el texto del código antes de las consultas, sin ejecutar comandos. La comparación de respaldos se añadió después de esa revisión y no accede al teclado. Las pruebas automatizadas tampoco abren dispositivos. Las trazas proceden de la aplicación, no de una captura del bus. No se escribió el perfil, la paleta, los colores, la matriz, las macros ni el firmware.
+
+## Fase 2C
+
+### Primer color real por USB
+
+El propietario autorizó una ejecución de la primera etapa propuesta. La CLI comprobó la firma `0xBA` y que el perfil fuera idéntico al respaldo USB. Después envió 30 cuadros iguales de `#FF0055` y volvió a leer el perfil.
+
+```text
+TX  06 08 00 00 01 00 7A 01  FF 00 55 …   (520 bytes, 30 veces)
+```
+
+| Medida | Resultado |
+| --- | --- |
+| Cuadros aceptados por Windows | 30 de 30 en 3.009 ms |
+| Separación entre envíos | De 100 a 101 ms |
+| Duración de cada envío | De 11 a 12 ms |
+| Perfil antes y después | 128 de 128 bytes iguales |
+| Color visto por el propietario | Fucsia o rosa |
+| Iluminación al terminar | Volvió su efecto normal, sin intervención |
+
+**La variante `0xBA` muestra los cuadros Live sin cambiar antes el perfil.** El cambio previo que hace Nicx-ARG no fue necesario en esta unidad. Solo se releyó el perfil, así que no se puede afirmar nada sobre otras zonas de la memoria. Tampoco se comprobó tecla por tecla que el color fuera uniforme.
+
+### Incidente, tecla repetida
+
+El propietario contó que, al escribir «color», el teclado se quedó escribiendo `llllllll`. Se recuperó solo y después escribía con normalidad. Es un efecto adverso relevante, porque impide usar Live con seguridad mientras se escribe.
+
+- **Lo observado.** Una repetición en una sola prueba. No se registró el instante exacto, así que no se sabe si ocurrió durante el envío, al volver el efecto o en la relectura. La CLI no abrió las colecciones de teclado.
+- **Hipótesis principal.** El microcontrolador atiende tarde las teclas mientras recibe los cuadros, y Windows repite la letra hasta que llega el aviso de que se soltó. No está comprobado.
+- **Precedente.** En un [Redragon K580](https://forum.signalrgb.com/t/redragon-k580-vata-is-not-working-properly-the-keys-are-sticking/9575) con SignalRGB se pegaban las teclas. Su dueño lo resolvió con paquetes más pequeños y más pausa entre ellos, y lo atribuyó a un microcontrolador poco potente. Es otro modelo y otro protocolo.
+- **Sin otros casos.** No se encontraron informes similares en los repositorios consultados para el K673.
+
+La CLI muestra ahora un aviso antes de transmitir. No se repitió la prueba.
+
+### Opciones siguientes
+
+1. **Color fijo con el efecto Steady del teclado.** Se escribiría la configuración una vez y el teclado mantendría el color sin tráfico continuo. Es la opción recomendada para un color fijo. Es una escritura persistente, así que antes hay que leer y respaldar la paleta por USB, contrastar su formato y preparar una restauración verificada. Cada paso requiere autorización.
+2. **Reducir el tráfico de Live.** Medir cuánto dura un solo cuadro en pantalla y si bastan menos envíos por segundo. Las pruebas se harían sin escribir. Solo después tendría sentido comprobar la escritura con una prueba específica de teclas repetidas.
+
+La música, las animaciones y la sincronización con la pantalla dependen de la segunda opción. Quedan en espera hasta resolver el incidente.
+
+### Verificación de la Fase 2C
+
+Neon Extra revisó solo el texto del código y aprobó una ejecución sin encontrar bloqueos. Su revisión no anticipó un efecto sobre la escritura, y tampoco lo hizo la revisión propia. Después se amplió el plazo de la sesión de 10 a 12 segundos por recomendación suya. Las pruebas automatizadas no abren dispositivos y no pueden detectar este tipo de incidente.

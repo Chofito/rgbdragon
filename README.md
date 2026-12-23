@@ -2,9 +2,9 @@
 
 CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
 
-**La versión 0.3 puede identificar el teclado y respaldar su perfil de iluminación con consentimiento explícito.** Los colores siguen siendo simulaciones. La CLI no puede cambiar la iluminación, restaurar perfiles, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
+**La versión 0.4 puede identificar el teclado, respaldar su perfil de iluminación y enviar un color temporal por USB durante 3 segundos.** Cada operación requiere consentimiento explícito. La CLI no puede escribir ni restaurar perfiles, capturar pulsaciones o audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
 
-En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El [perfil de 128 bytes](INVESTIGATION.md#fase-2b) se leyó completo por ambas conexiones. El modo Live no se ha probado en este equipo.
+En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El [perfil de 128 bytes](INVESTIGATION.md#fase-2b) se leyó completo por ambas conexiones. El color temporal por USB [funcionó sin cambiar el perfil](INVESTIGATION.md#fase-2c), con un incidente de teclado pendiente de aclarar.
 
 ## Uso en PowerShell
 
@@ -18,7 +18,7 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 .\target\release\chofikeyboard.exe profile usb --dry-run
 .\target\release\chofikeyboard.exe profile 2.4g --dry-run
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run
-.\target\release\chofikeyboard.exe color "#FF0055" --dry-run --live
+.\target\release\chofikeyboard.exe live "#FF0055" --dry-run
 ```
 
 | Comando | Resultado |
@@ -26,9 +26,9 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 | `devices` | Colecciones de fabricante conocidas presentes. Muestra VID/PID, interfaz, colección, página, uso, longitudes máximas en bytes e identificadores en hexadecimal. `-` indica ausencia de ese tipo de informe. |
 | `info` | Busca un único receptor con el descriptor esperado. Termina con error si falta, es ambiguo o difiere. No comprueba el enlace por radio. |
 | `color … --dry-run` | Simula pasar de Rainbow a Steady en un perfil ficticio y muestra los bytes que cambiarían. |
-| `color … --dry-run --live` | Calcula un cuadro RGB temporal USB hipotético para la variante `0x73`. No transmite, no consulta el perfil y no escucha música. |
+| `live … --dry-run` | Construye en memoria el cuadro de color temporal por USB. No transmite ni consulta el perfil. |
 
-En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. Sin `--dry-run` se rechaza cualquier comando de color. La simulación funciona incluso sin teclado.
+En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. El comando `color` solo existe como simulación. Las simulaciones funcionan incluso sin teclado.
 
 ## Identificación por conexión
 
@@ -63,6 +63,18 @@ cargo run --release -- compare backups\PRIMERO.json backups\SEGUNDO.json
 `verify` y `compare` trabajan solo con archivos, sin abrir el teclado. `verify` valida el formato, la firma y el SHA-256, y muestra el efecto, el brillo, la velocidad y el tiempo de reposo según los campos documentados por A7ALABS. `compare` enumera los bytes que difieren.
 
 El respaldo contiene los 128 bytes del perfil. **No incluye la paleta, los colores por tecla, las macros ni las asignaciones de teclas.** Todavía no hay un comando para restaurarlo. Conserva un respaldo por conexión, porque en la unidad probada difieren en un byte de significado desconocido.
+
+## Color temporal por USB
+
+```powershell
+cargo run --release -- live "#FF0055" backups\RESPALDO-USB.json --confirm
+```
+
+> **No escribas mientras dure la prueba.** En la primera ejecución real el color se vio bien, pero una tecla se quedó repitiendo mientras el propietario escribía. La causa no está confirmada. No uses este modo de forma continua. Los detalles están en la [Fase 2C](INVESTIGATION.md#fase-2c).
+
+El comando exige la firma `0xBA` y un perfil actual idéntico al respaldo USB indicado. Si algo difiere, no envía color. Después transmite el mismo cuadro hasta 30 veces en 3 segundos, sin superar 10 por segundo, espera un segundo y vuelve a leer el perfil. No reintenta un envío fallido ni escribe el perfil, y avisa si algún byte cambió.
+
+Que Windows acepte los cuadros no demuestra que el color se vea.
 
 ## Compilar y probar
 
@@ -99,9 +111,10 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/backup.rs](src/backup.rs) guarda y verifica los respaldos JSON.
 - [src/transport.rs](src/transport.rs) ejecuta el intercambio autorizado en la colección elegida y limita el tiempo de espera.
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
+- [src/live.rs](src/live.rs) define el único cuadro de color admitido, su ritmo y la comprobación del perfil antes y después.
 - [tests/protocol_evidence.rs](tests/protocol_evidence.rs) reproduce los límites de la evidencia sobre integridad y fragmentación.
 
-La aplicación no admite comandos arbitrarios. Una futura prueba real de iluminación requerirá autorización independiente del propietario.
+La aplicación no admite comandos arbitrarios. Escribir el perfil del teclado requerirá una autorización independiente del propietario.
 
 ## Licencia y atribución
 
