@@ -1,4 +1,4 @@
-# Reúne los ejecutables ya compilados y la documentación en target\paquete, con su SHA-256.
+﻿# Reúne los ejecutables ya compilados y la documentación en target\paquete, con su SHA-256.
 # Uso, después de cargo build --release: .\scripts\empaquetar.ps1
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot

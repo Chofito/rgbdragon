@@ -5,10 +5,14 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use std::{env, fs};
+
+type Session = fn(&Arc<Control>) -> Result<(), String>;
 
 pub struct Engine {
     control: Arc<Control>,
+    session: Session,
     worker: Option<JoinHandle<()>>,
     file: Option<PathBuf>,
 }
@@ -24,8 +28,19 @@ impl Engine {
         let settings = file.as_deref().map(load).unwrap_or_default();
         Self {
             control: Arc::new(Control::new(settings)),
+            session,
             worker: None,
             file,
+        }
+    }
+
+    /// Para probar la interfaz sin teclado. No lo abre, no lee las teclas ni guarda ajustes.
+    pub fn simulated() -> Self {
+        Self {
+            control: Arc::default(),
+            session: rehearsal,
+            worker: None,
+            file: None,
         }
     }
 
@@ -60,6 +75,7 @@ impl Engine {
             return;
         }
         let control = Arc::clone(&self.control);
+        let session = self.session;
         self.worker = Some(thread::spawn(move || {
             let message = session(&control).err();
             control.end(message);
@@ -108,6 +124,28 @@ fn session(control: &Arc<Control>) -> Result<(), String> {
 #[cfg(not(windows))]
 fn session(_: &Arc<Control>) -> Result<(), String> {
     Err("Por ahora solo funciona en Windows. La versión de macOS todavía no está lista.".into())
+}
+
+/// Mismas fases y tiempos parecidos a los reales, con el sonido y la portada de verdad.
+fn rehearsal(control: &Arc<Control>) -> Result<(), String> {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        if control.stop_requested() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    control.set_phase(Phase::On);
+    #[cfg(windows)]
+    let mut sources = crate::show::Sources::start(Arc::clone(control), false);
+    while !control.stop_requested() {
+        #[cfg(windows)]
+        sources.frame();
+        thread::sleep(Duration::from_millis(100));
+    }
+    control.set_phase(Phase::Stopping);
+    thread::sleep(Duration::from_secs(9));
+    Ok(())
 }
 
 /// Un archivo ausente, dañado o incompleto deja los valores normales.
@@ -169,11 +207,7 @@ mod tests {
 
     #[test]
     fn turning_off_when_already_off_changes_nothing() {
-        let mut engine = Engine {
-            control: Arc::default(),
-            worker: None,
-            file: None,
-        };
+        let mut engine = Engine::simulated();
         engine.turn_off();
         assert_eq!(engine.status(), Status::default());
         engine.finish();

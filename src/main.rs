@@ -1,30 +1,50 @@
-#![windows_subsystem = "windows"]
-use gpui::{
-    App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
-};
+//! La app con ventana. La línea de comandos está en cli.rs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-struct Hello;
+mod ui;
 
-impl Render for Hello {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0x15151b))
-            .text_color(rgb(0xffffff))
-            .child("Hola, K673")
-    }
-}
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use chofikeyboard::engine::Engine;
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(360.), px(240.)), cx);
+    let simulated = std::env::args().any(|arg| arg == "--simular");
+    let (engine, title) = if simulated {
+        (Engine::simulated(), "chofikeyboard (simulación)")
+    } else {
+        (Engine::new(), "chofikeyboard")
+    };
+    let engine = Rc::new(RefCell::new(engine));
+    let ui_engine = Rc::clone(&engine);
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        ui::bind_keys(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let bounds = Bounds::centered(None, size(px(400.), px(616.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(title.into()),
+                    ..Default::default()
+                }),
+                is_resizable: false,
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Hello),
+            move |window, cx| cx.new(|cx| ui::Panel::new(ui_engine, window, cx)),
         )
         .detach_and_log_err(cx);
+        cx.activate(true);
     });
+
+    // Al cerrar la ventana, devolvemos el teclado a su efecto normal de forma ordenada.
+    engine.borrow_mut().finish();
 }

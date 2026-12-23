@@ -1,8 +1,8 @@
-# Prepara esta sesión de PowerShell para compilar la app con Rust GNU, sin Visual Studio
+﻿# Prepara esta sesión de PowerShell para compilar la app con Rust GNU, sin Visual Studio
 # ni el SDK de Windows. Uso, desde la raíz del proyecto:
 #   . .\scripts\entorno-gnu.ps1
 #   cargo build --release --locked
-# La primera vez descarga w64devkit, unos 70 MB, en .tools, fuera de Git. No instala nada
+# La primera vez descarga w64devkit en .tools, fuera de Git. Son 70 MB, y 750 MB en disco. No instala nada
 # ni cambia la configuración del equipo.
 
 $ErrorActionPreference = 'Stop'

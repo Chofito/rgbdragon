@@ -18,7 +18,7 @@ Así se compilan las versiones publicadas.
 
 ### Sin Visual Studio
 
-El script prepara la sesión de PowerShell con [w64devkit](https://github.com/skeeto/w64devkit), que descarga y verifica la primera vez, y compila los sombreadores de GPUI con la biblioteca que Windows ya incluye. Todo queda en `.tools`, fuera de Git.
+El script prepara la sesión de PowerShell con [w64devkit](https://github.com/skeeto/w64devkit), que descarga y verifica la primera vez (70 MB, unos 750 MB en disco), y compila los sombreadores de GPUI con la biblioteca que Windows ya incluye. Todo queda en `.tools`, fuera de Git.
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
@@ -39,7 +39,13 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Las pruebas no necesitan el teclado ni lo abren.
+Las pruebas no necesitan el teclado ni lo abren. Para ver la ventana sin usarlo:
+
+```powershell
+.\target\release\chofikeyboard.exe --simular
+```
+
+La simulación pasa por las mismas fases, con el sonido y la portada reales. No abre el teclado, no lee las teclas ni guarda los ajustes.
 
 ## Publicar una versión
 
