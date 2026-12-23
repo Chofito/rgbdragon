@@ -2,7 +2,7 @@
 
 CLI experimental en Rust para investigar el Redragon UCAL K673 PRO en Windows 11. El [informe](INVESTIGATION.md) reúne el inventario, los protocolos conocidos y los límites de la evidencia.
 
-**La versión 0.5 puede identificar el teclado, respaldar su perfil de iluminación y enviar color temporal por USB, fijo durante 3 segundos o según el volumen de Windows hasta pulsar Enter.** Cada operación requiere consentimiento explícito. La CLI no puede escribir ni restaurar perfiles, capturar pulsaciones, grabar audio ni actualizar el firmware. Funciona sin abrir el programa de Redragon.
+**La versión 0.6 puede identificar el teclado, respaldar su perfil de iluminación y enviar color temporal por USB, fijo o según la música que suena, la portada del disco y las teclas que pulsas.** Cada operación requiere consentimiento explícito. La CLI no puede escribir ni restaurar perfiles ni actualizar el firmware. Tampoco guarda audio, portadas ni pulsaciones. Funciona sin abrir el programa de Redragon.
 
 En la [unidad probada](INVESTIGATION.md#fase-2a), USB y 2.4 GHz devolvieron la misma firma `03 00 00 00 00 BA`. Corresponde a la entrada PRO-MAX de los archivos locales de Redragon. El [perfil de 128 bytes](INVESTIGATION.md#fase-2b) se leyó completo por ambas conexiones. El color temporal por USB [funcionó sin cambiar el perfil](INVESTIGATION.md#fase-2c), con un incidente de teclado pendiente de aclarar.
 
@@ -20,6 +20,7 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 .\target\release\chofikeyboard.exe color "#FF0055" --dry-run
 .\target\release\chofikeyboard.exe live "#FF0055" --dry-run
 .\target\release\chofikeyboard.exe pulse volumen --dry-run
+.\target\release\chofikeyboard.exe music portada --dry-run
 ```
 
 | Comando | Resultado |
@@ -29,6 +30,7 @@ Desde la raíz del proyecto, después de compilar o con el ejecutable local ya g
 | `color … --dry-run` | Simula pasar de Rainbow a Steady en un perfil ficticio y muestra los bytes que cambiarían. |
 | `live … --dry-run` | Construye en memoria el cuadro de color temporal por USB. No transmite ni consulta el perfil. |
 | `pulse … --dry-run` | Muestra durante 10 segundos el volumen, el pico de audio y el color que les corresponde. No abre el teclado. |
+| `music … --dry-run` | Dibuja el efecto en la consola durante 15 segundos con el audio y la portada reales. Las pulsaciones son ficticias y no abre el teclado. |
 
 En PowerShell usa comillas para que `#` no inicie un comentario. La simulación también acepta `FF0055`. El comando `color` solo existe como simulación. Las simulaciones funcionan incluso sin teclado.
 
@@ -90,6 +92,21 @@ El color pasa de azul con el volumen a 0, a verde a la mitad y a rojo al máximo
 
 La CLI consulta el volumen y el pico de la salida de audio que era la predeterminada al empezar. Si esa salida desaparece, pasa a la nueva. No graba sonido ni cambia el volumen.
 
+### Música, portada y teclas
+
+```powershell
+.\target\release\chofikeyboard.exe music espectro backups\RESPALDO-USB.json --confirm
+.\target\release\chofikeyboard.exe music portada backups\RESPALDO-USB.json --confirm
+```
+
+- **`espectro`** muestra un ecualizador, con los graves a la izquierda y los agudos a la derecha. Cada columna sube de azul a rojo según la fuerza del sonido.
+- **`portada`** reparte por el teclado los colores principales de la portada, según la zona donde aparecen. Se ven tenues y ganan brillo donde llega el ecualizador. El negro de la portada no se usa. Si no hay portada, usa los colores de `espectro`.
+- **Las teclas** se encienden en ambos modos con un color al azar y se apagan en 2 segundos. Si repites una tecla, cambia de color y vuelve a empezar.
+
+Se termina con Enter, igual que `pulse`, pero no tiene límite de tiempo. Cerrar la ventana o suspender el equipo también lo detiene, y el teclado vuelve a su efecto. El sonido puede tardar hasta 15 segundos en conectarse al empezar. Mientras tanto funcionan las teclas y la portada.
+
+**Qué lee del equipo.** El sonido que sale por los altavoces, incluidas llamadas y vídeos, se convierte en 16 niveles y se descarta. La portada viene de los controles multimedia de Windows, sin usar la cuenta de Spotify ni internet, y no modifica el reproductor. Las teclas se leen solo del K673 conectado por cable, para saber qué luz encender. Windows entrega una copia del evento, así que la escritura no pasa por este programa. Nada de esto se guarda ni se envía. Las teclas no se encienden mientras escribes en ventanas abiertas como administrador, y un antivirus o el sistema antitrampas de un juego podría desconfiar de un programa que lee el teclado.
+
 ## Compilar y probar
 
 Con [Rust estable](https://rust-lang.org/tools/install/) para Windows x64 y soporte para la edición 2024, abre PowerShell en la raíz del repositorio. Si acabas de instalar Rust, reinicia el editor para que detecte Cargo.
@@ -127,10 +144,15 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
 - [src/live.rs](src/live.rs) define el único cuadro de color admitido, su ritmo y la comprobación del perfil antes y después.
 - [src/audio.rs](src/audio.rs) consulta el volumen y el pico de la salida de Windows y los convierte en color.
+- [src/spectrum.rs](src/spectrum.rs) reparte en 16 bandas el sonido que se está reproduciendo.
+- [src/cover.rs](src/cover.rs) obtiene los colores principales de la portada y los reparte por zonas.
+- [src/typing.rs](src/typing.rs) avisa de qué luz encender al pulsar una tecla.
+- [src/keys.rs](src/keys.rs) relaciona cada luz con su posición y su tecla.
+- [src/show.rs](src/show.rs) mezcla sonido, portada y teclas en un color por luz.
 - [tests/protocol_evidence.rs](tests/protocol_evidence.rs) reproduce los límites de la evidencia sobre integridad y fragmentación.
 
 La aplicación no admite comandos arbitrarios. Escribir el perfil del teclado requerirá una autorización independiente del propietario.
 
 ## Licencia y atribución
 
-[MIT](LICENSE). La estructura del perfil, la paleta y los índices de iluminación proceden de [K673 Control de A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/tree/86ff84757449a07c5f917116f9f451380caf862e), © 2026 A7ALABS. Se conserva su aviso MIT y el de las [dependencias](THIRD_PARTY_NOTICES.md). Las demás fuentes se usaron como referencias técnicas. No se incluyen archivos del fabricante, capturas externas ni código de plugins de terceros. Proyecto independiente de Redragon.
+[MIT](LICENSE). La estructura del perfil, la paleta, y los índices y posiciones de iluminación proceden de [K673 Control de A7ALABS](https://github.com/A7ALABS/redragon-k673-macos/tree/86ff84757449a07c5f917116f9f451380caf862e), © 2026 A7ALABS. Se conserva su aviso MIT y el de las [dependencias](THIRD_PARTY_NOTICES.md). Las demás fuentes se usaron como referencias técnicas. No se incluyen archivos del fabricante, capturas externas ni código de plugins de terceros. Proyecto independiente de Redragon.

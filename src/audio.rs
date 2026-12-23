@@ -78,11 +78,12 @@ impl Follower {
 }
 
 #[cfg(windows)]
-pub use endpoint::Meter;
+pub use endpoint::{Com, Meter};
 
 #[cfg(windows)]
 mod endpoint {
     use super::Reading;
+    use std::marker::PhantomData;
     use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
     use windows::Win32::Media::Audio::{
         IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender,
@@ -91,7 +92,17 @@ mod endpoint {
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
 
-    struct Com;
+    /// COM iniciado en el hilo actual. Debe cerrarse después que sus interfaces.
+    pub struct Com(PhantomData<*const ()>);
+
+    impl Com {
+        pub fn start() -> windows::core::Result<Self> {
+            // SAFETY: cada inicio correcto se cierra una vez al soltar el valor, que no
+            // puede cambiar de hilo.
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+            Ok(Self(PhantomData))
+        }
+    }
 
     impl Drop for Com {
         fn drop(&mut self) {
@@ -110,13 +121,9 @@ mod endpoint {
     impl Meter {
         pub fn open() -> Result<Self, String> {
             let fail = |e: windows::core::Error| format!("Salida de audio no disponible. {e}");
-            // SAFETY: se inicializa COM una vez en este hilo y Com lo cierra. Las
-            // interfaces no salen del hilo, porque Meter no es Send.
+            let com = Com::start().map_err(fail)?;
+            // SAFETY: las interfaces no salen de este hilo, porque Meter no es Send.
             unsafe {
-                CoInitializeEx(None, COINIT_MULTITHREADED)
-                    .ok()
-                    .map_err(fail)?;
-                let com = Com;
                 let devices: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(fail)?;
                 let output = devices

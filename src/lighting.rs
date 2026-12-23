@@ -64,9 +64,12 @@ pub fn dry_run(text: &str) -> Result<(), &'static str> {
 // Los cuadros Live por USB usan tripletas RGB. No confundir con los tres planos de Custom.
 const GAPS: [usize; 14] = [6, 23, 29, 41, 47, 70, 71, 75, 76, 77, 84, 85, 86, 87];
 
-pub fn live_pixels(rgb: [u8; 3]) -> [[u8; 3]; 126] {
+/// Un color por índice de luz. Los huecos se apagan al construir el cuadro.
+pub type Pixels = [[u8; 3]; 96];
+
+pub fn live_pixels(colors: Pixels) -> [[u8; 3]; 126] {
     let mut pixels = [[0; 3]; 126];
-    pixels[..96].fill(rgb);
+    pixels[..96].copy_from_slice(&colors);
     for index in GAPS {
         pixels[index] = [0; 3];
     }
@@ -138,7 +141,7 @@ mod tests {
     #[test]
     fn live_preview_keeps_unassigned_slots_dark() {
         let rgb = [0xff, 0, 0x55];
-        let pixels = live_pixels(rgb);
+        let pixels = live_pixels([rgb; 96]);
         assert_eq!(size_of_val(&pixels), 378);
         assert_eq!(pixels.iter().filter(|p| **p == rgb).count(), 82);
         for slot in [0, 12, 35, 53, 59, 81, 90, 95] {
@@ -147,6 +150,6 @@ mod tests {
         for slot in [6, 23, 70, 85, 96, 125] {
             assert_eq!(pixels[slot], [0; 3]);
         }
-        assert_eq!(live_pixels([0; 3]), [[0; 3]; 126]);
+        assert_eq!(live_pixels([[0; 3]; 96]), [[0; 3]; 126]);
     }
 }

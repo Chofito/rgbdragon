@@ -1,12 +1,18 @@
 mod audio;
 mod backup;
+mod cover;
 mod device;
+mod keys;
 mod lighting;
 mod live;
 mod profile;
 mod protocol;
+mod show;
+mod spectrum;
 #[cfg(windows)]
 mod transport;
+#[cfg(windows)]
+mod typing;
 #[cfg(windows)]
 mod windows;
 
@@ -26,6 +32,8 @@ const HELP: &str = "chofikeyboard — diagnóstico del K673 en Windows
   live     \"#FF0055\" <respaldo-usb.json> --confirm   Color temporal, 3 s como máximo
   pulse    <volumen|nivel> [--dry-run]        Muestra 10 s de color según el audio, sin teclado
   pulse    <volumen|nivel> <respaldo-usb.json> --confirm   Lo envía por USB hasta pulsar Enter
+  music    <espectro|portada> [--dry-run]     Dibuja 15 s del efecto en la consola, sin teclado
+  music    <espectro|portada> <respaldo-usb.json> --confirm   Lo envía por USB hasta pulsar Enter
   color    \"#FF0055\" --dry-run              Simula un color fijo con datos ficticios
 Nada se envía sin --confirm. Ningún comando escribe el perfil.";
 
@@ -168,6 +176,17 @@ fn preview_audio(_: audio::Mode) -> Result<(), String> {
     Err("El audio requiere Windows.".into())
 }
 
+#[cfg(windows)]
+fn preview_show(mode: show::Mode) -> Result<(), String> {
+    show::preview(mode);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn preview_show(_: show::Mode) -> Result<(), String> {
+    Err("El audio requiere Windows.".into())
+}
+
 fn usb_backup(path: &str) -> Result<profile::Profile, String> {
     backup::verify(std::path::Path::new(path))
         .map_err(|e| format!("Respaldo no válido. Sin envío. {e}"))
@@ -237,6 +256,14 @@ fn run(args: &[String]) -> Result<(), String> {
             let mode = audio::Mode::parse(mode)?;
             return confirmed_live(live::Plan::audio(mode, usb_backup(path)?)?);
         }
+        [command, mode] if command == "music" => preview_show(show::Mode::parse(mode)?)?,
+        [command, mode, flag] if command == "music" && flag == "--dry-run" => {
+            preview_show(show::Mode::parse(mode)?)?;
+        }
+        [command, mode, path, flag] if command == "music" && flag == "--confirm" => {
+            let mode = show::Mode::parse(mode)?;
+            return confirmed_live(live::Plan::show(mode, usb_backup(path)?)?);
+        }
         _ => return Err(format!("Comando no admitido.\n{HELP}")),
     }
     Ok(())
@@ -273,6 +300,10 @@ mod tests {
             vec!["pulse", "volumen", "--confirm"],
             vec!["pulse", "volumen", "no-existe.json", "--confirm"],
             vec!["pulse", "nivel", "--dry-run", "--confirm"],
+            vec!["music"],
+            vec!["music", "todo"],
+            vec!["music", "espectro", "--confirm"],
+            vec!["music", "portada", "no-existe.json", "--confirm"],
             vec!["info", "--query"],
             vec!["off"],
             vec!["identify", "--confirm"],

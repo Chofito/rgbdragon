@@ -347,12 +347,27 @@ Neon Extra revisó solo el texto del código y aprobó una ejecución sin encont
 
 ## Fase 2D
 
-### Color según el volumen, preparado
+### Color según el volumen
 
-El propietario pidió un comando que siga el volumen del equipo y termine cuando pulse Enter. **Todavía no se ha ejecutado contra el teclado.** Usa el mismo cuadro y el mismo ritmo de la Fase 2C, sin consultas ni escrituras nuevas.
+El propietario pidió un comando que siga el volumen del equipo y termine cuando pulse Enter. **Lo ejecutó él y contó que funcionó de maravilla.** No se conservan tiempos ni la duración de esa prueba. Usa el mismo cuadro y el mismo ritmo de la Fase 2C, sin consultas ni escrituras nuevas.
 
 - **Audio.** Consulta el volumen maestro, el silencio y el pico de la salida predeterminada con [EndpointVolume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpointvolume-api). No captura sonido.
 - **Final.** Tras Enter sigue enviando color 2 segundos, para que no haya una tecla pulsada cuando vuelva el efecto normal. Después pasa 5 segundos sin tráfico antes de releer el perfil. Eso reduce el riesgo de repetir una tecla, pero no demuestra la causa del incidente.
 - **Límites.** Termina a los 30 minutos aunque nadie pulse Enter. Sin entrada de consola no llega a enviar color. Si el envío se detiene más de un segundo, no lo reanuda, para no añadir otro cambio de efecto. En esos cortes no hay margen de 2 segundos. Si un envío queda bloqueado, el plazo vence 13 segundos después del último cuadro aceptado.
 - **Riesgo conocido.** La rueda de volumen también es una tecla. Si se repitiera al volver el efecto, podría seguir subiendo el volumen, así que conviene soltarla antes de terminar.
-- **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salieron el arranque sin envío, la parada tras una interrupción y el cambio de salida de audio. Solo se han probado 3 segundos de color continuo en el teclado, no 30 minutos.
+- **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salieron el arranque sin envío, la parada tras una interrupción y el cambio de salida de audio.
+
+## Fase 2E
+
+### Música, portada y luz por tecla, preparado
+
+**Todavía no se ha ejecutado contra el teclado.** El cuadro, la cabecera y el ritmo son los de la Fase 2C. Lo nuevo es que cada luz lleva su propio color y que no hay límite de tiempo.
+
+- **Por qué no se combina con el efecto del teclado.** Los cuadros Live sustituyen a la iluminación propia, así que Reaction deja de verse mientras se transmite. La luz al pulsar se reproduce desde el equipo.
+- **Por qué no puede quedarse fijo.** El color Live dura mientras lleguen cuadros. No se conoce una forma de guardarlo en el teclado. Para que sea permanente, un programa tiene que seguir transmitiendo.
+- **Posiciones.** Las 82 luces se llevaron a 16 columnas y 6 filas a partir de las coordenadas de A7ALABS para PRO-MAX. En esta unidad no se ha comprobado tecla por tecla.
+- **Sonido.** [Captura en bucle](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) de la salida predeterminada. Abrirla tardó entre 2 y 15 segundos la primera vez y unos 6 ms después. La espera ocurre dentro de Windows, en un hilo aparte que no detiene los cuadros.
+- **Portada.** [Controles multimedia de Windows](https://learn.microsoft.com/en-us/uwp/api/windows.media.control), solo lectura. Spotify entregó una imagen de 300 × 300 sin marco.
+- **Teclas.** [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) filtrado por el VID y PID del cable. No usa un gancho global, que sí podría retrasar la escritura.
+- **Comprobado sin teclado.** La vista previa siguió música real y los colores de la portada. Windows aceptó la suscripción de teclas, pero no se leyó ninguna pulsación real.
+- **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salió la protección ante paquetes de audio vacíos. Un corte repentino mientras se escribe, por ejemplo por un error USB, no tiene los 2 segundos de margen y podría repetir una tecla.

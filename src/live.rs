@@ -3,9 +3,10 @@
 //! Este módulo no contiene ninguna operación que escriba el perfil.
 use crate::audio;
 use crate::device::Route;
-use crate::lighting;
+use crate::lighting::{self, Pixels};
 use crate::profile::{self, Profile};
 use crate::protocol::{self, Answer, Request};
+use crate::show;
 use std::fmt;
 use std::time::Duration;
 
@@ -14,7 +15,9 @@ pub const WARNING: &str = "AVISO. No escribas ni gires la rueda hasta que termin
 
 const NOTICE: &str = "Pulsa Enter para terminar. Después no toques el teclado ni la rueda hasta que aparezca el resultado, unos 9 s.";
 
-/// Duraciones máximas. El modo de audio termina antes con Enter.
+const TYPING: &str = "Este modo lee qué tecla del K673 pulsas para encenderla. No la guarda ni la envía a ningún sitio.";
+
+/// Duraciones máximas. Los modos de audio terminan antes con Enter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     frames: u32,
@@ -28,6 +31,11 @@ const COLOR: Limits = Limits {
 const AUDIO: Limits = Limits {
     frames: 18_000,
     window: Duration::from_secs(30 * 60),
+};
+/// Sin límite de tiempo. Termina con Enter o si el envío se detiene.
+const SHOW: Limits = Limits {
+    frames: u32::MAX,
+    window: Duration::MAX,
 };
 
 const PERIOD: Duration = Duration::from_millis(100);
@@ -51,10 +59,14 @@ pub struct Frame([u8; 520]);
 
 impl Frame {
     fn uniform(rgb: [u8; 3]) -> Self {
+        Self::new([rgb; 96])
+    }
+
+    fn new(colors: Pixels) -> Self {
         let mut bytes = [0; 520];
         bytes[..8].copy_from_slice(&HEADER);
         let slots = bytes[8..].as_chunks_mut::<3>().0;
-        slots[..126].copy_from_slice(&lighting::live_pixels(rgb));
+        slots[..126].copy_from_slice(&lighting::live_pixels(colors));
         Self(bytes)
     }
 
@@ -71,6 +83,7 @@ impl Frame {
 enum Source {
     Fixed([u8; 3]),
     Audio(audio::Mode),
+    Show(show::Mode),
 }
 
 /// Origen del color y respaldo USB verificados antes de buscar el teclado.
@@ -80,7 +93,7 @@ pub struct Plan {
     expected: Profile,
 }
 
-pub type Paint = Box<dyn FnMut() -> Result<[u8; 3], String>>;
+pub type Paint = Box<dyn FnMut() -> Result<Pixels, String>>;
 
 impl Plan {
     pub fn color(color: &str, expected: Profile) -> Result<Self, String> {
@@ -89,6 +102,10 @@ impl Plan {
 
     pub fn audio(mode: audio::Mode, expected: Profile) -> Result<Self, String> {
         Self::new(Source::Audio(mode), AUDIO, expected)
+    }
+
+    pub fn show(mode: show::Mode, expected: Profile) -> Result<Self, String> {
+        Self::new(Source::Show(mode), SHOW, expected)
     }
 
     fn new(source: Source, limits: Limits, expected: Profile) -> Result<Self, String> {
@@ -103,21 +120,21 @@ impl Plan {
     }
 
     pub fn waits_for_enter(&self) -> bool {
-        matches!(self.source, Source::Audio(_))
+        !matches!(self.source, Source::Fixed(_))
     }
 
-    pub fn notice(&self) -> &'static str {
-        if self.waits_for_enter() {
-            NOTICE
-        } else {
-            WARNING
+    pub fn notice(&self) -> String {
+        match self.source {
+            Source::Fixed(_) => WARNING.into(),
+            Source::Audio(_) => NOTICE.into(),
+            Source::Show(_) => format!("{TYPING}\n{NOTICE}"),
         }
     }
 
     /// Se llama en el hilo que transmite, porque el medidor de audio no puede cambiar de hilo.
     pub fn paint(&self) -> Result<Paint, String> {
         match self.source {
-            Source::Fixed(rgb) => Ok(Box::new(move || Ok(rgb))),
+            Source::Fixed(rgb) => Ok(Box::new(move || Ok([rgb; 96]))),
             #[cfg(windows)]
             Source::Audio(mode) => {
                 let mut meter = audio::Meter::open()?;
@@ -139,11 +156,20 @@ impl Plan {
                     };
                     let [r, g, b] = last;
                     eprint!("\r  {status}  #{r:02X}{g:02X}{b:02X}  Enter para terminar ");
-                    Ok(last)
+                    Ok([last; 96])
+                }))
+            }
+            #[cfg(windows)]
+            Source::Show(mode) => {
+                let mut sources = show::Sources::start(mode, true);
+                Ok(Box::new(move || {
+                    let (pixels, status) = sources.frame();
+                    eprint!("\r  {status}  Enter para terminar ");
+                    Ok(pixels)
                 }))
             }
             #[cfg(not(windows))]
-            Source::Audio(_) => Err("El audio requiere Windows.".into()),
+            Source::Audio(_) | Source::Show(_) => Err("El audio requiere Windows.".into()),
         }
     }
 }
@@ -232,8 +258,8 @@ fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Opti
             _ => (),
         }
         let before = link.clock();
-        let rgb = match paint() {
-            Ok(rgb) => rgb,
+        let colors = match paint() {
+            Ok(colors) => colors,
             Err(e) => return (frames, Some(e)),
         };
         let now = link.clock();
@@ -241,7 +267,7 @@ fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Opti
             return (frames, Some("El envío estuvo detenido más de 1 s.".into()));
         }
         last = now;
-        if let Err(e) = link.show(&Frame::uniform(rgb)) {
+        if let Err(e) = link.show(&Frame::new(colors)) {
             return (frames, Some(e));
         }
         frames += 1;
@@ -426,6 +452,19 @@ mod tests {
     }
 
     #[test]
+    fn each_light_gets_its_own_color_and_gaps_stay_dark() {
+        let colors: Pixels = std::array::from_fn(|i| [i as u8 + 1, 100, 200]);
+        let frame = Frame::new(colors);
+        let bytes = frame.checked().unwrap();
+        for key in &crate::keys::KEYS {
+            assert_eq!(bytes[8 + key.slot * 3..][..3], colors[key.slot]);
+        }
+        let lit = bytes[8..].as_chunks::<3>().0;
+        assert_eq!(lit.iter().filter(|p| **p != [0; 3]).count(), 82);
+        assert_eq!(bytes[..8], HEADER);
+    }
+
+    #[test]
     fn altered_frame_is_never_released() {
         for index in [0, 1, 2, 4, 6, 7, 296, 385, 386, 519] {
             let mut frame = Frame::uniform(RGB);
@@ -461,7 +500,7 @@ mod tests {
         let mut step = 0.0;
         let mut rising: Paint = Box::new(move || {
             step += 0.01;
-            Ok(audio::gradient(step))
+            Ok([audio::gradient(step); 96])
         });
         let outcome = run(&mut link, &plan, &mut rising).unwrap();
         assert!(outcome.clean());
@@ -479,6 +518,14 @@ mod tests {
         assert_eq!(outcome.frames, 60);
         assert_eq!(link.now, SETTLE + outcome.elapsed + QUIET);
 
+        // El espectáculo no tiene tope de tiempo, pero sí responde a Enter.
+        let endless = Plan::show(show::Mode::Spectrum, profile_with(4)).unwrap();
+        let mut link = Fake::new(&[4, 4]);
+        link.stop_at = Some(SETTLE + Duration::from_secs(7200));
+        let outcome = run(&mut link, &endless, &mut rising).unwrap();
+        assert!(outcome.clean());
+        assert_eq!(outcome.elapsed, Duration::from_secs(7200) + RELEASE);
+
         // Enter anticipado o consola sin entrada.
         let mut link = Fake::new(&[4, 4]);
         link.stop_at = Some(Duration::ZERO);
@@ -492,7 +539,7 @@ mod tests {
             if left < 0 {
                 Err("sin salida".into())
             } else {
-                Ok(RGB)
+                Ok([RGB; 96])
             }
         });
         let outcome = run(&mut link, &plan, &mut broken).unwrap();
