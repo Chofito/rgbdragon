@@ -1,6 +1,6 @@
 [package]
 name = "chofikeyboard"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 license = "MIT"
 description = "Diagnóstico, respaldo de perfil y color temporal del Redragon UCAL K673 PRO en Windows"

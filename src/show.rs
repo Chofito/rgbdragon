@@ -3,12 +3,12 @@ use crate::audio;
 use crate::cover::Grid;
 use crate::keys::{COLUMNS, KEYS, ROWS};
 use crate::lighting::Pixels;
-use crate::spectrum::Levels;
+use crate::spectrum::{BARS, Levels};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Columnas de graves a agudos, de azul abajo a rojo arriba.
+    /// Barras de graves a agudos, de azul abajo a rojo arriba.
     Spectrum,
     /// Colores principales de la portada por regiones, tenues hasta que llega el espectro.
     Cover,
@@ -28,8 +28,9 @@ impl Mode {
 /// espera de Windows antes de repetir una tecla mantenida.
 const HOLD: Duration = Duration::from_millis(500);
 const FADE: Duration = Duration::from_secs(2);
-/// Brillo de la portada donde no llega el espectro.
-const DIM: f32 = 0.2;
+/// Brillo de la portada donde no llega el espectro. Parece poco, pero el ojo lo ve
+/// bastante más claro, y con más las barras no destacan.
+const DIM: f32 = 0.05;
 /// Avance por cuadro hacia la portada nueva.
 const BLEND: f32 = 0.2;
 
@@ -120,9 +121,10 @@ impl Mixer {
         let floor = if cover.is_some() { DIM } else { 0.0 };
         let mut pixels = [[0; 3]; 96];
         for key in &KEYS {
-            // Cuánto llena la columna esta fila, contando desde abajo.
-            let lit = levels[key.column] * ROWS as f32 - (ROWS - 1 - key.row) as f32;
-            let brightness = floor + (1.0 - floor) * lit.clamp(0.0, 1.0);
+            // Cuánto llena la barra esta fila, contando desde abajo.
+            let level = levels[key.column * BARS / COLUMNS];
+            let lit = level * ROWS as f32 - (ROWS - 1 - key.row) as f32;
+            let brightness = floor + (1.0 - floor) * lit.clamp(0.0, 1.0).powi(2);
             let mut color = self.colors[key.row * COLUMNS + key.column].map(|c| c * brightness);
             if let Some(press) = self.presses[key.slot] {
                 let age = now.saturating_sub(press.at);
@@ -256,7 +258,7 @@ mod sources {
 mod tests {
     use super::*;
 
-    const SILENCE: Levels = [0.0; COLUMNS];
+    const SILENCE: Levels = [0.0; BARS];
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -270,18 +272,21 @@ mod tests {
     }
 
     #[test]
-    fn columns_fill_from_the_bottom_with_bass_on_the_left() {
+    fn bars_fill_from_the_bottom_with_bass_on_the_left() {
         let mut mixer = Mixer::new(Mode::Spectrum, 1);
         assert_eq!(mixer.frame(&SILENCE, None, ms(0)), [[0; 3]; 96]);
 
         let mut levels = SILENCE;
         levels[0] = 1.0;
-        levels[2] = 0.5;
+        levels[1] = 4.0 / ROWS as f32;
         let pixels = mixer.frame(&levels, None, ms(100));
         assert_eq!(pixels[slot_at(5, 0)], [0, 0, 255]); // Ctrl
         assert_eq!(pixels[slot_at(0, 0)], [255, 0, 0]); // Esc
-        assert_ne!(pixels[slot_at(3, 2)], [0; 3]);
-        assert_eq!(pixels[slot_at(2, 2)], [0; 3]);
+        // La segunda barra ocupa dos columnas y llega justo a la fila de la Y.
+        for column in [2, 3] {
+            assert_ne!(pixels[slot_at(2, column)], [0; 3]);
+            assert_eq!(pixels[slot_at(1, column)], [0; 3]);
+        }
         assert_eq!(pixels[slot_at(5, 15)], [0; 3]);
     }
 
@@ -293,8 +298,8 @@ mod tests {
             mixer.frame(&SILENCE, Some(&cover), ms(0));
         }
         let quiet = mixer.frame(&SILENCE, Some(&cover), ms(0))[slot_at(2, 4)];
-        assert_eq!(quiet, [40, 20, 0]);
-        let loud = mixer.frame(&[1.0; COLUMNS], Some(&cover), ms(0))[slot_at(2, 4)];
+        assert_eq!(quiet, [10, 5, 0]);
+        let loud = mixer.frame(&[1.0; BARS], Some(&cover), ms(0))[slot_at(2, 4)];
         assert_eq!(loud, [200, 100, 0]);
     }
 

@@ -359,15 +359,16 @@ El propietario pidió un comando que siga el volumen del equipo y termine cuando
 
 ## Fase 2E
 
-### Música, portada y luz por tecla, preparado
+### Música, portada y luz por tecla
 
-**Todavía no se ha ejecutado contra el teclado.** El cuadro, la cabecera y el ritmo son los de la Fase 2C. Lo nuevo es que cada luz lleva su propio color y que no hay límite de tiempo.
+**El propietario ejecutó el modo `portada` de la versión 0.6.0 y le gustó el resultado.** Su foto muestra morado arriba y rosa abajo, como la vista previa, y contó que la tomó escribiendo. No mencionó teclas repetidas. El cuadro, la cabecera y el ritmo son los de la Fase 2C. Lo nuevo es que cada luz lleva su propio color y que no hay límite de tiempo.
 
 - **Por qué no se combina con el efecto del teclado.** Los cuadros Live sustituyen a la iluminación propia, así que Reaction deja de verse mientras se transmite. La luz al pulsar se reproduce desde el equipo.
 - **Por qué no puede quedarse fijo.** El color Live dura mientras lleguen cuadros. No se conoce una forma de guardarlo en el teclado. Para que sea permanente, un programa tiene que seguir transmitiendo.
-- **Posiciones.** Las 82 luces se llevaron a 16 columnas y 6 filas a partir de las coordenadas de A7ALABS para PRO-MAX. En esta unidad no se ha comprobado tecla por tecla.
+- **Posiciones.** Las 82 luces se llevaron a 16 columnas y 6 filas a partir de las coordenadas de A7ALABS para PRO-MAX. La foto coincide con ese reparto, aunque no se ha comprobado tecla por tecla.
 - **Sonido.** [Captura en bucle](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) de la salida predeterminada. Abrirla tardó entre 2 y 15 segundos la primera vez y unos 6 ms después. La espera ocurre dentro de Windows, en un hilo aparte que no detiene los cuadros.
 - **Portada.** [Controles multimedia de Windows](https://learn.microsoft.com/en-us/uwp/api/windows.media.control), solo lectura. Spotify entregó una imagen de 300 × 300 sin marco.
 - **Teclas.** [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) filtrado por el VID y PID del cable. No usa un gancho global, que sí podría retrasar la escritura.
-- **Comprobado sin teclado.** La vista previa siguió música real y los colores de la portada. Windows aceptó la suscripción de teclas, pero no se leyó ninguna pulsación real.
+- **Comprobado sin teclado.** La vista previa siguió música real y los colores de la portada. Windows aceptó la suscripción de teclas.
 - **Revisión.** Neon Extra revisó solo el texto y aprobó con cambios. De ahí salió la protección ante paquetes de audio vacíos. Un corte repentino mientras se escribe, por ejemplo por un error USB, no tiene los 2 segundos de margen y podría repetir una tecla.
+- **Ajuste de la 0.6.1.** Las barras apenas se distinguían en la foto. Pasaron de 16 a 8, cada una se estira entre su mínimo y su máximo recientes, el fondo bajó del 20 % al 5 % y el volumen de Windows limita la altura. No cambia nada de lo que se envía por HID, salvo los colores.

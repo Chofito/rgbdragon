@@ -99,13 +99,13 @@ La CLI consulta el volumen y el pico de la salida de audio que era la predetermi
 .\target\release\chofikeyboard.exe music portada backups\RESPALDO-USB.json --confirm
 ```
 
-- **`espectro`** muestra un ecualizador, con los graves a la izquierda y los agudos a la derecha. Cada columna sube de azul a rojo según la fuerza del sonido.
+- **`espectro`** muestra un ecualizador, con los graves a la izquierda y los agudos a la derecha. Son 8 barras de dos columnas que suben de azul a rojo con la fuerza del sonido. El volumen de Windows marca hasta dónde llegan. Al 10 % alcanzan como mucho la fila de la Y y al 100 % la fila de Esc.
 - **`portada`** reparte por el teclado los colores principales de la portada, según la zona donde aparecen. Se ven tenues y ganan brillo donde llega el ecualizador. El negro de la portada no se usa. Si no hay portada, usa los colores de `espectro`.
 - **Las teclas** se encienden en ambos modos con un color al azar y se apagan en 2 segundos. Si repites una tecla, cambia de color y vuelve a empezar.
 
 Se termina con Enter, igual que `pulse`, pero no tiene límite de tiempo. Cerrar la ventana o suspender el equipo también lo detiene, y el teclado vuelve a su efecto. El sonido puede tardar hasta 15 segundos en conectarse al empezar. Mientras tanto funcionan las teclas y la portada.
 
-**Qué lee del equipo.** El sonido que sale por los altavoces, incluidas llamadas y vídeos, se convierte en 16 niveles y se descarta. La portada viene de los controles multimedia de Windows, sin usar la cuenta de Spotify ni internet, y no modifica el reproductor. Las teclas se leen solo del K673 conectado por cable, para saber qué luz encender. Windows entrega una copia del evento, así que la escritura no pasa por este programa. Nada de esto se guarda ni se envía. Las teclas no se encienden mientras escribes en ventanas abiertas como administrador, y un antivirus o el sistema antitrampas de un juego podría desconfiar de un programa que lee el teclado.
+**Qué lee del equipo.** El sonido que sale por los altavoces, incluidas llamadas y vídeos, se convierte en 8 niveles y se descarta. La portada viene de los controles multimedia de Windows, sin usar la cuenta de Spotify ni internet, y no modifica el reproductor. Las teclas se leen solo del K673 conectado por cable, para saber qué luz encender. Windows entrega una copia del evento, así que la escritura no pasa por este programa. Nada de esto se guarda ni se envía. Las teclas no se encienden mientras escribes en ventanas abiertas como administrador, y un antivirus o el sistema antitrampas de un juego podría desconfiar de un programa que lee el teclado.
 
 ## Compilar y probar
 
@@ -144,7 +144,7 @@ Las pruebas no necesitan hardware. Las carpetas `.reference` y `target` quedan f
 - [src/lighting.rs](src/lighting.rs) calcula cambios de iluminación sobre datos ficticios y píxeles en RAM.
 - [src/live.rs](src/live.rs) define el único cuadro de color admitido, su ritmo y la comprobación del perfil antes y después.
 - [src/audio.rs](src/audio.rs) consulta el volumen y el pico de la salida de Windows y los convierte en color.
-- [src/spectrum.rs](src/spectrum.rs) reparte en 16 bandas el sonido que se está reproduciendo.
+- [src/spectrum.rs](src/spectrum.rs) reparte en 8 barras el sonido que se está reproduciendo y ajusta su altura al volumen.
 - [src/cover.rs](src/cover.rs) obtiene los colores principales de la portada y los reparte por zonas.
 - [src/typing.rs](src/typing.rs) avisa de qué luz encender al pulsar una tecla.
 - [src/keys.rs](src/keys.rs) relaciona cada luz con su posición y su tecla.
