@@ -1,0 +1,44 @@
+name: Comprobar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Publicar usa estos mismos trabajos.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: comprobar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Usan dispositivos simulados. No hace falta un teclado.
+      - run: cargo test --locked
+
+  paquete:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: ./scripts/empaquetar.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paquete
+          path: target/paquete/*
+          if-no-files-found: error

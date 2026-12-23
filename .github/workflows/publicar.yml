@@ -1,0 +1,55 @@
+name: Publicar
+
+# Se ejecuta al subir una etiqueta como v0.7.0.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  etiqueta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Comprobar que la etiqueta coincide con Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::La etiqueta $GITHUB_REF_NAME no coincide con la versión $version de Cargo.toml."
+            exit 1
+          fi
+
+  comprobar:
+    needs: etiqueta
+    uses: ./.github/workflows/comprobar.yml
+
+  publicar:
+    needs: comprobar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Solo este trabajo puede escribir en el repositorio, y no ejecuta código del proyecto.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: paquete
+          path: paquete
+      - name: Crear la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notas.md <<'FIN'
+          **Experimental.** Para el Redragon UCAL K673 PRO por cable USB, en Windows 11. La versión de macOS todavía no está lista.
+
+          1. Descarga el zip y descomprímelo.
+          2. Conecta el teclado por cable y abre `chofikeyboard.exe`.
+
+          El ejecutable no está firmado, así que Windows puede mostrar un aviso de SmartScreen. Al apagar las luces, una tecla que esté pulsada puede repetirse cerca de un segundo. Suelta antes el teclado y la rueda.
+          FIN
+          gh release create "$GITHUB_REF_NAME" paquete/* --verify-tag \
+            --title "chofikeyboard $GITHUB_REF_NAME" --notes-file notas.md

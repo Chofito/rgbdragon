@@ -1,0 +1,184 @@
+//! Enciende y apaga las luces en segundo plano. Ninguna función bloquea la interfaz,
+//! salvo `finish`.
+use crate::control::{Control, Mode, Phase, Settings, Status};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::{env, fs};
+
+pub struct Engine {
+    control: Arc<Control>,
+    worker: Option<JoinHandle<()>>,
+    file: Option<PathBuf>,
+}
+
+impl Engine {
+    /// Recupera los ajustes guardados. No abre el teclado ni lee nada hasta `turn_on`.
+    pub fn new() -> Self {
+        let file = env::var_os("APPDATA").map(|dir| {
+            PathBuf::from(dir)
+                .join("chofikeyboard")
+                .join("ajustes.json")
+        });
+        let settings = file.as_deref().map(load).unwrap_or_default();
+        Self {
+            control: Arc::new(Control::new(settings)),
+            worker: None,
+            file,
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.control.settings()
+    }
+
+    /// Se aplica al momento, también con las luces encendidas, y se guarda.
+    pub fn set_settings(&self, settings: Settings) {
+        self.control.set_settings(settings);
+        if let Some(file) = &self.file
+            && let Err(e) = save(file, settings)
+        {
+            self.control
+                .update(|s| s.message = Some(format!("No se pudieron guardar los ajustes. {e}")));
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        // Un fallo interno no debe dejar la interfaz esperando para siempre.
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
+            && self.control.status().phase != Phase::Off
+        {
+            self.control
+                .end(Some("Las luces se detuvieron por un error interno.".into()));
+        }
+        self.control.status()
+    }
+
+    pub fn turn_on(&mut self) {
+        if !self.control.begin() {
+            return;
+        }
+        let control = Arc::clone(&self.control);
+        self.worker = Some(thread::spawn(move || {
+            let message = session(&control).err();
+            control.end(message);
+        }));
+    }
+
+    /// Pide el final. El teclado tarda unos 9 segundos en quedar libre.
+    pub fn turn_off(&self) {
+        if matches!(self.control.status().phase, Phase::Starting | Phase::On) {
+            self.control.request_stop();
+        }
+    }
+
+    /// Apaga y espera a que termine. Para usar al cerrar, ya sin ventana.
+    pub fn finish(&mut self) {
+        self.turn_off();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(windows)]
+fn session(control: &Arc<Control>) -> Result<(), String> {
+    use crate::device::{self, Route};
+    use crate::{live, transport, windows};
+    let devices = windows::devices().map_err(|e| e.to_string())?;
+    let keyboard = device::select(&devices, Route::Usb).map_err(|_| {
+        "No encuentro el K673 por cable. Conéctalo por USB y pon el interruptor en modo USB."
+            .to_string()
+    })?;
+    let plan = live::Plan::app(Arc::clone(control));
+    match transport::live(keyboard.clone(), plan) {
+        Ok(outcome) if outcome.clean() => Ok(()),
+        Ok(outcome) => Err(outcome.problem()),
+        // Apagar antes del primer color no es un problema.
+        Err(_) if control.stop_requested() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(windows))]
+fn session(_: &Arc<Control>) -> Result<(), String> {
+    Err("Por ahora solo funciona en Windows. La versión de macOS todavía no está lista.".into())
+}
+
+/// Un archivo ausente, dañado o incompleto deja los valores normales.
+fn load(file: &Path) -> Settings {
+    let normal = Settings::default();
+    let saved: Value = fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Settings {
+        mode: saved["modo"]
+            .as_str()
+            .and_then(|m| Mode::parse(m).ok())
+            .unwrap_or(normal.mode),
+        keys: saved["teclas"].as_bool().unwrap_or(normal.keys),
+        background: saved["fondo"].as_bool().unwrap_or(normal.background),
+    }
+}
+
+fn save(file: &Path, settings: Settings) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let data = json!({
+        "modo": settings.mode.name(),
+        "teclas": settings.keys,
+        "fondo": settings.background,
+    });
+    fs::write(file, format!("{data:#}\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_a_restart_and_bad_files() {
+        let dir = env::temp_dir().join(format!("chofikeyboard-ajustes-{}", std::process::id()));
+        let file = dir.join("sub").join("ajustes.json");
+        assert_eq!(load(&file), Settings::default());
+
+        let chosen = Settings {
+            mode: Mode::Spectrum,
+            keys: false,
+            background: false,
+        };
+        save(&file, chosen).unwrap();
+        assert_eq!(load(&file), chosen);
+
+        fs::write(&file, r#"{"modo": "otro", "teclas": false}"#).unwrap();
+        let partial = load(&file);
+        assert_eq!(partial.mode, Settings::default().mode);
+        assert!(!partial.keys && partial.background);
+
+        fs::write(&file, "roto").unwrap();
+        assert_eq!(load(&file), Settings::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn turning_off_when_already_off_changes_nothing() {
+        let mut engine = Engine {
+            control: Arc::default(),
+            worker: None,
+            file: None,
+        };
+        engine.turn_off();
+        assert_eq!(engine.status(), Status::default());
+        engine.finish();
+        assert_eq!(engine.status().phase, Phase::Off);
+    }
+}

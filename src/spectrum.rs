@@ -70,7 +70,7 @@ fn edge(band: usize) -> usize {
     (hz * WINDOW as f32 / RATE as f32).round() as usize
 }
 
-pub struct Analyzer {
+pub(crate) struct Analyzer {
     recent: Vec<f32>,
     /// Banda más fuerte reciente. Sigue a la música para que una pista suave también se vea.
     full: f32,

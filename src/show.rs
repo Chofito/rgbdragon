@@ -1,28 +1,11 @@
 //! Mezcla el espectro, la portada y las teclas pulsadas en un color por zona.
 use crate::audio;
+use crate::control::{Mode, Settings};
 use crate::cover::Grid;
 use crate::keys::{COLUMNS, KEYS, ROWS};
 use crate::lighting::Pixels;
 use crate::spectrum::{BARS, Levels};
 use std::time::Duration;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// Barras de graves a agudos, de azul abajo a rojo arriba.
-    Spectrum,
-    /// Colores principales de la portada por regiones, tenues hasta que llega el espectro.
-    Cover,
-}
-
-impl Mode {
-    pub fn parse(text: &str) -> Result<Self, String> {
-        match text {
-            "espectro" => Ok(Self::Spectrum),
-            "portada" => Ok(Self::Cover),
-            _ => Err("Indica espectro o portada.".into()),
-        }
-    }
-}
 
 /// Tiempo a pleno color y tiempo total hasta apagarse. El primero también cubre la
 /// espera de Windows antes de repetir una tecla mantenida.
@@ -55,7 +38,6 @@ struct Press {
 }
 
 pub struct Mixer {
-    mode: Mode,
     presses: [Option<Press>; 96],
     colors: [Rgb; COLUMNS * ROWS],
     angle: f32,
@@ -71,9 +53,8 @@ fn heights() -> [Rgb; COLUMNS * ROWS] {
 }
 
 impl Mixer {
-    pub fn new(mode: Mode, seed: u32) -> Self {
+    pub fn new(seed: u32) -> Self {
         Self {
-            mode,
             presses: [None; 96],
             colors: heights(),
             angle: 0.0,
@@ -109,8 +90,17 @@ impl Mixer {
         });
     }
 
-    pub fn frame(&mut self, levels: &Levels, cover: Option<&Grid>, now: Duration) -> Pixels {
-        let cover = cover.filter(|_| self.mode == Mode::Cover);
+    pub fn frame(
+        &mut self,
+        settings: Settings,
+        levels: &Levels,
+        cover: Option<&Grid>,
+        now: Duration,
+    ) -> Pixels {
+        let cover = cover.filter(|_| settings.mode == Mode::Cover);
+        if !settings.keys {
+            self.presses = [None; 96];
+        }
         let target = match cover {
             Some(grid) => grid.map(|c| c.map(f32::from)),
             None => heights(),
@@ -118,7 +108,11 @@ impl Mixer {
         for (color, target) in self.colors.iter_mut().zip(target) {
             *color = mix(*color, target, BLEND);
         }
-        let floor = if cover.is_some() { DIM } else { 0.0 };
+        let floor = if cover.is_some() && settings.background {
+            DIM
+        } else {
+            0.0
+        };
         let mut pixels = [[0; 3]; 96];
         for key in &KEYS {
             // Cuánto llena la barra esta fila, contando desde abajo.
@@ -147,66 +141,98 @@ pub use sources::{Sources, preview};
 
 #[cfg(windows)]
 mod sources {
-    use super::{Mixer, Mode};
+    use super::Mixer;
+    use crate::control::{Control, Mode, Settings};
     use crate::cover::{self, Grid};
     use crate::keys::{COLUMNS, KEYS, ROWS};
     use crate::lighting::Pixels;
     use crate::spectrum::{self, Levels};
-    use crate::typing;
+    use crate::typing::Listener;
     use std::fmt::Write as _;
-    use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
     /// Cada origen vive en su hilo, así una consulta lenta no detiene los cuadros.
+    /// La portada y las teclas solo se leen mientras el ajuste correspondiente lo pide.
     pub struct Sources {
+        control: Arc<Control>,
+        may_listen: bool,
         mixer: Mixer,
         start: Instant,
         levels: Arc<Mutex<Option<Levels>>>,
-        cover: Arc<Mutex<Option<Grid>>>,
-        typing: Option<Receiver<typing::Event>>,
+        cover: Option<Arc<Mutex<Option<Grid>>>>,
+        typing: Option<Listener>,
+        typing_failed: bool,
     }
 
     impl Sources {
-        /// Solo escucha las teclas si se pide. La vista previa no lo hace.
-        pub fn start(mode: Mode, with_typing: bool) -> Self {
+        /// La vista previa simula las pulsaciones, así que no puede escuchar las reales.
+        pub fn start(control: Arc<Control>, may_listen: bool) -> Self {
             let levels = Arc::new(Mutex::new(None));
-            let cover = Arc::new(Mutex::new(None));
             let weak = Arc::downgrade(&levels);
             thread::spawn(move || spectrum::listen(weak));
-            if mode == Mode::Cover {
-                let weak = Arc::downgrade(&cover);
-                thread::spawn(move || cover::watch(weak));
-            }
-            let typing = with_typing.then(|| {
-                let (tx, rx) = mpsc::channel();
-                thread::spawn(move || {
-                    if let Err(e) = typing::listen(tx) {
-                        eprintln!("\nSin luz al pulsar teclas. {e}");
-                    }
-                });
-                rx
-            });
             let seed = SystemTime::UNIX_EPOCH
                 .elapsed()
                 .map_or(1, |t| t.subsec_nanos());
             Self {
-                mixer: Mixer::new(mode, seed),
+                control,
+                may_listen,
+                mixer: Mixer::new(seed),
                 start: Instant::now(),
                 levels,
-                cover,
-                typing,
+                cover: None,
+                typing: None,
+                typing_failed: false,
+            }
+        }
+
+        /// Abre o cierra orígenes cuando cambian los ajustes.
+        fn adapt(&mut self, settings: Settings) {
+            match settings.mode {
+                Mode::Cover if self.cover.is_none() => {
+                    let cover = Arc::new(Mutex::new(None));
+                    let weak = Arc::downgrade(&cover);
+                    thread::spawn(move || cover::watch(weak));
+                    self.cover = Some(cover);
+                }
+                Mode::Spectrum => self.cover = None,
+                Mode::Cover => (),
+            }
+            if !settings.keys || !self.may_listen {
+                // Al soltarlo se cancela la suscripción y se dejan de recibir teclas.
+                self.typing = None;
+                self.typing_failed = false;
+            } else if self.typing.is_none() && !self.typing_failed {
+                match Listener::start() {
+                    Ok(listener) => self.typing = Some(listener),
+                    Err(e) => {
+                        self.typing_failed = true;
+                        eprintln!("\nSin luz al pulsar teclas. {e}");
+                        self.control.update(|s| {
+                            s.message = Some(format!("Las teclas no se iluminarán. {e}"));
+                        });
+                    }
+                }
             }
         }
 
         pub fn frame(&mut self) -> (Pixels, String) {
+            let settings = self.control.settings();
+            self.adapt(settings);
             let now = self.start.elapsed();
-            for event in self.typing.iter().flat_map(|rx| rx.try_iter()) {
+            for event in self.typing.iter().flat_map(Listener::events) {
                 self.mixer.key(event.slot, event.down, now);
             }
             let levels = self.levels.lock().ok().and_then(|x| *x);
-            let cover = self.cover.lock().ok().and_then(|x| *x);
+            let cover = self
+                .cover
+                .as_ref()
+                .and_then(|x| x.lock().ok().and_then(|x| *x));
+            self.control.update(|s| {
+                s.audio = levels.is_some();
+                s.cover = cover.is_some();
+            });
             let status = format!(
                 "audio {}  portada {}",
                 if levels.is_some() {
@@ -216,9 +242,8 @@ mod sources {
                 },
                 if cover.is_some() { "sí" } else { "no" },
             );
-            let pixels = self
-                .mixer
-                .frame(&levels.unwrap_or_default(), cover.as_ref(), now);
+            let levels = levels.unwrap_or_default();
+            let pixels = self.mixer.frame(settings, &levels, cover.as_ref(), now);
             (pixels, status)
         }
     }
@@ -226,7 +251,11 @@ mod sources {
     /// Dibuja el teclado en la consola. Las pulsaciones son simuladas.
     pub fn preview(mode: Mode) {
         println!("SIMULACIÓN · sin abrir el teclado ni leer tus teclas · pulsaciones ficticias");
-        let mut sources = Sources::start(mode, false);
+        let settings = Settings {
+            mode,
+            ..Settings::default()
+        };
+        let mut sources = Sources::start(Arc::new(Control::new(settings)), false);
         for tick in 0..150usize {
             let now = sources.start.elapsed();
             if tick % 4 == 0 {
@@ -259,6 +288,15 @@ mod tests {
     use super::*;
 
     const SILENCE: Levels = [0.0; BARS];
+    const COVER: Settings = Settings {
+        mode: Mode::Cover,
+        keys: true,
+        background: true,
+    };
+    const SPECTRUM: Settings = Settings {
+        mode: Mode::Spectrum,
+        ..COVER
+    };
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -273,13 +311,13 @@ mod tests {
 
     #[test]
     fn bars_fill_from_the_bottom_with_bass_on_the_left() {
-        let mut mixer = Mixer::new(Mode::Spectrum, 1);
-        assert_eq!(mixer.frame(&SILENCE, None, ms(0)), [[0; 3]; 96]);
+        let mut mixer = Mixer::new(1);
+        assert_eq!(mixer.frame(SPECTRUM, &SILENCE, None, ms(0)), [[0; 3]; 96]);
 
         let mut levels = SILENCE;
         levels[0] = 1.0;
         levels[1] = 4.0 / ROWS as f32;
-        let pixels = mixer.frame(&levels, None, ms(100));
+        let pixels = mixer.frame(SPECTRUM, &levels, None, ms(100));
         assert_eq!(pixels[slot_at(5, 0)], [0, 0, 255]); // Ctrl
         assert_eq!(pixels[slot_at(0, 0)], [255, 0, 0]); // Esc
         // La segunda barra ocupa dos columnas y llega justo a la fila de la Y.
@@ -292,24 +330,50 @@ mod tests {
 
     #[test]
     fn cover_stays_dim_and_music_raises_it() {
-        let mut mixer = Mixer::new(Mode::Cover, 1);
+        let mut mixer = Mixer::new(1);
         let cover = [[200, 100, 0]; COLUMNS * ROWS];
         for _ in 0..60 {
-            mixer.frame(&SILENCE, Some(&cover), ms(0));
+            mixer.frame(COVER, &SILENCE, Some(&cover), ms(0));
         }
-        let quiet = mixer.frame(&SILENCE, Some(&cover), ms(0))[slot_at(2, 4)];
+        let quiet = mixer.frame(COVER, &SILENCE, Some(&cover), ms(0))[slot_at(2, 4)];
         assert_eq!(quiet, [10, 5, 0]);
-        let loud = mixer.frame(&[1.0; BARS], Some(&cover), ms(0))[slot_at(2, 4)];
+        let loud = mixer.frame(COVER, &[1.0; BARS], Some(&cover), ms(0))[slot_at(2, 4)];
         assert_eq!(loud, [200, 100, 0]);
     }
 
     #[test]
+    fn background_and_keys_can_be_turned_off() {
+        let mut mixer = Mixer::new(1);
+        let cover = [[200, 100, 0]; COLUMNS * ROWS];
+        let dark = Settings {
+            background: false,
+            ..COVER
+        };
+        assert_eq!(
+            mixer.frame(dark, &SILENCE, Some(&cover), ms(0)),
+            [[0; 3]; 96]
+        );
+        let full = mixer.frame(dark, &[1.0; BARS], Some(&cover), ms(0));
+        assert_ne!(full[slot_at(0, 0)], [0; 3]);
+
+        mixer.key(9, true, ms(0));
+        assert_ne!(mixer.frame(dark, &SILENCE, None, ms(10))[9], [0; 3]);
+        let quiet = Settings {
+            keys: false,
+            ..dark
+        };
+        assert_eq!(mixer.frame(quiet, &SILENCE, None, ms(20))[9], [0; 3]);
+        // Al volver a activarlas no reaparece una pulsación antigua.
+        assert_eq!(mixer.frame(dark, &SILENCE, None, ms(30))[9], [0; 3]);
+    }
+
+    #[test]
     fn a_press_shines_then_fades_in_two_seconds() {
-        let mut mixer = Mixer::new(Mode::Spectrum, 7);
+        let mut mixer = Mixer::new(7);
         mixer.key(9, true, ms(0));
         mixer.key(9, false, ms(50));
         let light = |mixer: &mut Mixer, t| {
-            let [r, g, b] = mixer.frame(&SILENCE, None, ms(t))[9];
+            let [r, g, b] = mixer.frame(SPECTRUM, &SILENCE, None, ms(t))[9];
             r.max(g).max(b)
         };
         assert_eq!(light(&mut mixer, 100), 255);
@@ -322,18 +386,18 @@ mod tests {
 
     #[test]
     fn repeated_presses_change_color_but_a_held_key_does_not() {
-        let mut mixer = Mixer::new(Mode::Spectrum, 7);
+        let mut mixer = Mixer::new(7);
         mixer.key(9, true, ms(0));
-        let first = mixer.frame(&SILENCE, None, ms(0))[9];
+        let first = mixer.frame(SPECTRUM, &SILENCE, None, ms(0))[9];
         for t in (500..5000).step_by(33) {
             mixer.key(9, true, ms(t));
-            assert_eq!(mixer.frame(&SILENCE, None, ms(t))[9], first);
+            assert_eq!(mixer.frame(SPECTRUM, &SILENCE, None, ms(t))[9], first);
         }
         let mut last = first;
         for t in (5000..6000).step_by(100) {
             mixer.key(9, false, ms(t));
             mixer.key(9, true, ms(t));
-            let next = mixer.frame(&SILENCE, None, ms(t))[9];
+            let next = mixer.frame(SPECTRUM, &SILENCE, None, ms(t))[9];
             assert_ne!(next, last);
             last = next;
         }

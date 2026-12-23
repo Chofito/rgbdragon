@@ -1,12 +1,27 @@
 [package]
 name = "chofikeyboard"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
-description = "Diagnóstico, respaldo de perfil y color temporal del Redragon UCAL K673 PRO en Windows"
+description = "Luces que siguen la música en el Redragon UCAL K673 PRO"
 publish = false
+authors = ["Rodolfo Robles"]
+default-run = "chofikeyboard"
+
+[lib]
+name = "chofikeyboard"
+
+[[bin]]
+name = "chofikeyboard"
+path = "src/main.rs"
+
+[[bin]]
+name = "chofikeyboard-cli"
+path = "src/cli.rs"
 
 [dependencies]
+gpui = { version = "0.3", default-features = false }
+gpui_platform = { version = "0.3", default-features = false }
 serde_json = "1"
 sha2 = "0.10"
 
@@ -33,3 +48,6 @@ windows-sys = { version = "0.60.2", features = [
     "Win32_System_IO",
     "Win32_System_Threading",
 ] }
+
+[profile.release]
+strip = true

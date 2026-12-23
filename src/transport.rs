@@ -110,15 +110,6 @@ pub fn query(d: Device, route: Route, action: Action) -> Result<Answer, String> 
 
 /// Color temporal por USB. El plan fija el origen del color y la duración.
 pub fn live(d: Device, plan: live::Plan) -> Result<live::Outcome, String> {
-    let stop = Arc::new(AtomicBool::new(false));
-    if plan.waits_for_enter() {
-        let stop = Arc::clone(&stop);
-        thread::spawn(move || {
-            // Sin consola, la lectura termina enseguida y no se llega a enviar color.
-            let _ = io::stdin().read_line(&mut String::new());
-            stop.store(true, Ordering::Release);
-        });
-    }
     supervised(d, Route::Usb, LIVE_DEADLINE, move |file, deadline| {
         // Si no hay audio, falla antes de enviar nada.
         let mut paint = plan.paint()?;
@@ -128,7 +119,6 @@ pub fn live(d: Device, plan: live::Plan) -> Result<live::Outcome, String> {
             start: Instant::now(),
             sent: 0,
             verbose: !plan.waits_for_enter(),
-            stop,
         };
         live::run(&mut link, &plan, &mut paint)
     })
@@ -140,7 +130,6 @@ struct UsbLive<'a> {
     start: Instant,
     sent: u32,
     verbose: bool,
-    stop: Arc<AtomicBool>,
 }
 
 impl Link for UsbLive<'_> {
@@ -174,10 +163,6 @@ impl Link for UsbLive<'_> {
 
     fn clock(&self) -> Duration {
         self.start.elapsed()
-    }
-
-    fn stop_requested(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
     }
 }
 

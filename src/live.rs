@@ -2,12 +2,15 @@
 //! Cabecera y orden RGB contrastados con Steammaker212 y Nicx-ARG, véase INVESTIGATION.md.
 //! Este módulo no contiene ninguna operación que escriba el perfil.
 use crate::audio;
+use crate::control::{Control, Phase};
 use crate::device::Route;
 use crate::lighting::{self, Pixels};
 use crate::profile::{self, Profile};
 use crate::protocol::{self, Answer, Request};
+#[cfg(windows)]
 use crate::show;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Observado el 23 de diciembre de 2026 en la primera prueba real.
@@ -32,7 +35,7 @@ const AUDIO: Limits = Limits {
     frames: 18_000,
     window: Duration::from_secs(30 * 60),
 };
-/// Sin límite de tiempo. Termina con Enter o si el envío se detiene.
+/// Sin límite de tiempo. Termina al pedirlo o si el envío se detiene.
 const SHOW: Limits = Limits {
     frames: u32::MAX,
     window: Duration::MAX,
@@ -45,7 +48,7 @@ const SETTLE: Duration = Duration::from_secs(1);
 // Tras una pausa larga, por ejemplo una suspensión, el efecto normal pudo volver.
 // Reanudar el color añadiría otro cambio de efecto sin aviso.
 const STALL: Duration = Duration::from_secs(1);
-// Tras Enter se sigue enviando color hasta que la tecla esté suelta. El cambio
+// Al terminar se sigue enviando color hasta que la tecla esté suelta. El cambio
 // de efecto fue el momento en que se repitió una tecla.
 const RELEASE: Duration = Duration::from_secs(2);
 // Sin consultas mientras vuelve el efecto normal, para no coincidir con el cambio.
@@ -83,14 +86,17 @@ impl Frame {
 enum Source {
     Fixed([u8; 3]),
     Audio(audio::Mode),
-    Show(show::Mode),
+    /// Lo que elija la persona en los ajustes, que pueden cambiar sobre la marcha.
+    Show,
 }
 
-/// Origen del color y respaldo USB verificados antes de buscar el teclado.
+/// Origen del color y condiciones de la sesión.
 pub struct Plan {
     source: Source,
     limits: Limits,
-    expected: Profile,
+    /// Respaldo USB que debe coincidir. Sin él se compara solo el antes y el después.
+    expected: Option<Profile>,
+    control: Arc<Control>,
 }
 
 pub type Paint = Box<dyn FnMut() -> Result<Pixels, String>>;
@@ -104,8 +110,20 @@ impl Plan {
         Self::new(Source::Audio(mode), AUDIO, expected)
     }
 
-    pub fn show(mode: show::Mode, expected: Profile) -> Result<Self, String> {
-        Self::new(Source::Show(mode), SHOW, expected)
+    pub fn show(control: Arc<Control>, expected: Profile) -> Result<Self, String> {
+        let mut plan = Self::new(Source::Show, SHOW, expected)?;
+        plan.control = control;
+        Ok(plan)
+    }
+
+    /// Para la interfaz gráfica, que no pide un respaldo.
+    pub fn app(control: Arc<Control>) -> Self {
+        Self {
+            source: Source::Show,
+            limits: SHOW,
+            expected: None,
+            control,
+        }
     }
 
     fn new(source: Source, limits: Limits, expected: Profile) -> Result<Self, String> {
@@ -115,8 +133,13 @@ impl Plan {
         Ok(Self {
             source,
             limits,
-            expected,
+            expected: Some(expected),
+            control: Arc::default(),
         })
+    }
+
+    pub fn control(&self) -> &Arc<Control> {
+        &self.control
     }
 
     pub fn waits_for_enter(&self) -> bool {
@@ -127,7 +150,8 @@ impl Plan {
         match self.source {
             Source::Fixed(_) => WARNING.into(),
             Source::Audio(_) => NOTICE.into(),
-            Source::Show(_) => format!("{TYPING}\n{NOTICE}"),
+            Source::Show if self.control.settings().keys => format!("{TYPING}\n{NOTICE}"),
+            Source::Show => NOTICE.into(),
         }
     }
 
@@ -160,8 +184,8 @@ impl Plan {
                 }))
             }
             #[cfg(windows)]
-            Source::Show(mode) => {
-                let mut sources = show::Sources::start(mode, true);
+            Source::Show => {
+                let mut sources = show::Sources::start(Arc::clone(&self.control), true);
                 Ok(Box::new(move || {
                     let (pixels, status) = sources.frame();
                     eprint!("\r  {status}  Enter para terminar ");
@@ -169,7 +193,7 @@ impl Plan {
                 }))
             }
             #[cfg(not(windows))]
-            Source::Audio(_) | Source::Show(_) => Err("El audio requiere Windows.".into()),
+            Source::Audio(_) | Source::Show => Err("El audio requiere Windows.".into()),
         }
     }
 }
@@ -180,7 +204,6 @@ pub trait Link {
     fn show(&mut self, frame: &Frame) -> Result<(), String>;
     fn pause(&mut self, duration: Duration) -> Result<(), String>;
     fn clock(&self) -> Duration;
-    fn stop_requested(&self) -> bool;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -195,6 +218,21 @@ pub struct Outcome {
 impl Outcome {
     pub fn clean(&self) -> bool {
         self.stopped.is_none() && self.changes == Ok(vec![])
+    }
+}
+
+impl Outcome {
+    /// Explicación breve para la interfaz. El detalle completo es el de la consola.
+    pub fn problem(&self) -> String {
+        match (&self.changes, &self.stopped) {
+            (Ok(changes), _) if !changes.is_empty() => format!(
+                "La configuración del teclado cambió en {} bytes durante la sesión. Revísala antes de seguir.",
+                changes.len()
+            ),
+            (_, Some(reason)) => format!("Las luces se detuvieron. {reason}"),
+            (Err(e), None) => format!("No se pudo comprobar el teclado al terminar. {e}"),
+            (Ok(_), None) => String::new(),
+        }
     }
 }
 
@@ -243,7 +281,12 @@ fn gap(spent: Duration) -> Duration {
     PERIOD.saturating_sub(spent).max(MIN_GAP)
 }
 
-fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Option<String>) {
+fn stream(
+    link: &mut impl Link,
+    limits: Limits,
+    control: &Control,
+    paint: &mut Paint,
+) -> (u32, Option<String>) {
     let start = link.clock();
     let mut frames = 0;
     let mut stopping: Option<Duration> = None;
@@ -251,8 +294,9 @@ fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Opti
     while frames < limits.frames && link.clock().saturating_sub(start) < limits.window {
         match stopping {
             Some(at) if link.clock().saturating_sub(at) >= RELEASE => break,
-            None if link.stop_requested() => {
+            None if control.stop_requested() => {
                 stopping = Some(link.clock());
+                control.set_phase(Phase::Stopping);
                 eprintln!("\nTerminando. Suelta el teclado y la rueda.");
             }
             _ => (),
@@ -282,18 +326,22 @@ fn stream(link: &mut impl Link, limits: Limits, paint: &mut Paint) -> (u32, Opti
 /// Identidad BA, perfil igual al respaldo, cuadros y relectura. Todo en la misma sesión.
 pub fn run(link: &mut impl Link, plan: &Plan, paint: &mut Paint) -> Result<Outcome, String> {
     let before = read(link).map_err(|e| format!("{e} Sin enviar color."))?;
-    let differences = plan.expected.differences(&before);
-    if !differences.is_empty() {
-        return Err(format!(
-            "El perfil actual difiere del respaldo: {differences:02X?}. Sin enviar color."
-        ));
+    if let Some(expected) = &plan.expected {
+        let differences = expected.differences(&before);
+        if !differences.is_empty() {
+            return Err(format!(
+                "El perfil actual difiere del respaldo: {differences:02X?}. Sin enviar color."
+            ));
+        }
     }
     link.pause(SETTLE)?;
-    if link.stop_requested() {
+    if plan.control.stop_requested() {
         return Err("Detenido antes de empezar. Sin enviar color.".into());
     }
+    plan.control.set_phase(Phase::On);
     let start = link.clock();
-    let (frames, stopped) = stream(link, plan.limits, paint);
+    let (frames, stopped) = stream(link, plan.limits, &plan.control, paint);
+    plan.control.set_phase(Phase::Stopping);
     let elapsed = link.clock().saturating_sub(start);
     eprintln!("\nFin del color. {} s sin consultas.", QUIET.as_secs());
     // Dejar que vuelva su efecto y releer, también tras un envío fallido.
@@ -365,7 +413,7 @@ mod tests {
         model: u8,
         profiles: Vec<Profile>,
         fail_at: Option<u32>,
-        stop_at: Option<Duration>,
+        stop_at: Option<(Duration, Arc<Control>)>,
         log: Vec<&'static str>,
         sent_at: Vec<Duration>,
     }
@@ -419,15 +467,16 @@ mod tests {
 
         fn pause(&mut self, duration: Duration) -> Result<(), String> {
             self.now += duration;
+            if let Some((at, control)) = &self.stop_at
+                && self.now >= *at
+            {
+                control.request_stop();
+            }
             Ok(())
         }
 
         fn clock(&self) -> Duration {
             self.now
-        }
-
-        fn stop_requested(&self) -> bool {
-            self.stop_at.is_some_and(|at| self.now >= at)
         }
     }
 
@@ -495,7 +544,8 @@ mod tests {
 
     #[test]
     fn audio_run_is_bounded_and_stops_if_the_source_fails() {
-        let plan = Plan::audio(audio::Mode::Volume, profile_with(4)).unwrap();
+        let audio_plan = || Plan::audio(audio::Mode::Volume, profile_with(4)).unwrap();
+        let plan = audio_plan();
         let mut link = Fake::new(&[4, 4]);
         let mut step = 0.0;
         let mut rising: Paint = Box::new(move || {
@@ -511,7 +561,7 @@ mod tests {
 
         // Con Enter siguen los cuadros 2 s, y después silencio antes de releer.
         let mut link = Fake::new(&[4, 4]);
-        link.stop_at = Some(SETTLE + Duration::from_secs(4));
+        link.stop_at = Some((SETTLE + Duration::from_secs(4), Arc::clone(plan.control())));
         let outcome = run(&mut link, &plan, &mut rising).unwrap();
         assert!(outcome.clean());
         assert_eq!(outcome.elapsed, Duration::from_secs(4) + RELEASE);
@@ -519,16 +569,19 @@ mod tests {
         assert_eq!(link.now, SETTLE + outcome.elapsed + QUIET);
 
         // El espectáculo no tiene tope de tiempo, pero sí responde a Enter.
-        let endless = Plan::show(show::Mode::Spectrum, profile_with(4)).unwrap();
+        let endless = Plan::show(Arc::default(), profile_with(4)).unwrap();
         let mut link = Fake::new(&[4, 4]);
-        link.stop_at = Some(SETTLE + Duration::from_secs(7200));
+        link.stop_at = Some((
+            SETTLE + Duration::from_secs(7200),
+            Arc::clone(endless.control()),
+        ));
         let outcome = run(&mut link, &endless, &mut rising).unwrap();
         assert!(outcome.clean());
         assert_eq!(outcome.elapsed, Duration::from_secs(7200) + RELEASE);
 
         // Enter anticipado o consola sin entrada.
         let mut link = Fake::new(&[4, 4]);
-        link.stop_at = Some(Duration::ZERO);
+        assert!(plan.control().stop_requested());
         assert!(run(&mut link, &plan, &mut rising).is_err());
         assert_eq!(link.log, ["id", "perfil"]);
 
@@ -542,10 +595,40 @@ mod tests {
                 Ok([RGB; 96])
             }
         });
-        let outcome = run(&mut link, &plan, &mut broken).unwrap();
+        let outcome = run(&mut link, &audio_plan(), &mut broken).unwrap();
         assert_eq!(outcome.frames, 5);
         assert!(!outcome.clean());
         assert_eq!(outcome.changes, Ok(vec![]));
+    }
+
+    #[test]
+    fn the_app_needs_no_backup_but_still_compares_before_and_after() {
+        let control: Arc<Control> = Arc::default();
+        let plan = Plan::app(Arc::clone(&control));
+        let mut fixed: Paint = Box::new(|| Ok([RGB; 96]));
+
+        // Cualquier perfil BA válido sirve de punto de partida.
+        let mut link = Fake::new(&[9, 9]);
+        link.stop_at = Some((SETTLE + PERIOD * 5, Arc::clone(&control)));
+        assert!(control.begin());
+        let outcome = run(&mut link, &plan, &mut fixed).unwrap();
+        assert!(outcome.clean());
+        assert_eq!(control.status().phase, Phase::Stopping);
+
+        let mut link = Fake::new(&[9, 8]);
+        link.stop_at = Some((SETTLE + PERIOD * 5, Arc::clone(&control)));
+        control.end(None);
+        assert!(control.begin());
+        let outcome = run(&mut link, &plan, &mut fixed).unwrap();
+        assert!(!outcome.clean());
+        assert!(outcome.problem().contains("cambió"));
+
+        let mut other = Fake::new(&[9, 9]);
+        other.model = 0x73;
+        control.end(None);
+        assert!(control.begin());
+        assert!(run(&mut other, &plan, &mut fixed).is_err());
+        assert_eq!(other.log, ["id"]);
     }
 
     #[test]
