@@ -1,6 +1,6 @@
 # Desarrollo
 
-Cómo compilar chofikeyboard, usar la herramienta de diagnóstico y orientarse en el código. El [protocolo](PROTOCOLO.md) explica la comunicación con el teclado y la [investigación](../INVESTIGATION.md) recoge las pruebas.
+Cómo compilar rgbdragon, usar la herramienta de diagnóstico y orientarse en el código. El [protocolo](PROTOCOLO.md) explica la comunicación con el teclado y la [investigación](../INVESTIGATION.md) recoge las pruebas.
 
 ## Compilar
 
@@ -31,7 +31,7 @@ El punto inicial es necesario para que los cambios se apliquen a la sesión abie
 
 ### Resultado y pruebas
 
-En `target\release` quedan `chofikeyboard.exe`, la app, y `chofikeyboard-cli.exe`, la herramienta de diagnóstico.
+En `target\release` quedan `rgbdragon.exe`, la app, y `rgbdragon-cli.exe`, la herramienta de diagnóstico.
 
 ```powershell
 cargo test --locked
@@ -42,7 +42,7 @@ cargo clippy --locked --all-targets -- -D warnings
 Las pruebas no necesitan el teclado ni lo abren. Para ver la ventana sin usarlo:
 
 ```powershell
-.\target\release\chofikeyboard.exe --simular
+.\target\release\rgbdragon.exe --simular
 ```
 
 La simulación pasa por las mismas fases, con el sonido y la portada reales. No abre el teclado, no lee las teclas ni guarda los ajustes.
@@ -72,16 +72,16 @@ La app no la necesita. Sirve para diagnosticar, respaldar el perfil y ensayar lo
 Desde la raíz del proyecto, después de compilar o con el ejecutable local ya generado, ejecuta cualquiera de estos comandos.
 
 ```powershell
-.\target\release\chofikeyboard-cli.exe devices
-.\target\release\chofikeyboard-cli.exe info
-.\target\release\chofikeyboard-cli.exe identify usb --dry-run
-.\target\release\chofikeyboard-cli.exe identify 2.4g --dry-run
-.\target\release\chofikeyboard-cli.exe profile usb --dry-run
-.\target\release\chofikeyboard-cli.exe profile 2.4g --dry-run
-.\target\release\chofikeyboard-cli.exe color "#FF0055" --dry-run
-.\target\release\chofikeyboard-cli.exe live "#FF0055" --dry-run
-.\target\release\chofikeyboard-cli.exe pulse volumen --dry-run
-.\target\release\chofikeyboard-cli.exe music portada --dry-run
+.\target\release\rgbdragon-cli.exe devices
+.\target\release\rgbdragon-cli.exe info
+.\target\release\rgbdragon-cli.exe identify usb --dry-run
+.\target\release\rgbdragon-cli.exe identify 2.4g --dry-run
+.\target\release\rgbdragon-cli.exe profile usb --dry-run
+.\target\release\rgbdragon-cli.exe profile 2.4g --dry-run
+.\target\release\rgbdragon-cli.exe color "#FF0055" --dry-run
+.\target\release\rgbdragon-cli.exe live "#FF0055" --dry-run
+.\target\release\rgbdragon-cli.exe pulse volumen --dry-run
+.\target\release\rgbdragon-cli.exe music portada --dry-run
 ```
 
 | Comando | Resultado |
@@ -107,7 +107,7 @@ Elige una sola ruta. `probe`, `identify` y `profile` simulan por defecto, sin ab
 | `identify 2.4g` | Comprueba el enlace en la misma sesión. Si está activo, espera un segundo y pide la firma. No es necesario ejecutar `probe` antes. |
 | `profile usb` o `profile 2.4g` | Identifica primero el teclado y continúa solo si la firma es `0xBA`. Lee el perfil dos veces y guarda un JSON si ambas lecturas son válidas e iguales. |
 
-Por ejemplo, `cargo run --release --bin chofikeyboard-cli -- identify usb --confirm` ejecuta la consulta real por cable. Para identificar por radio, con el teclado ya enlazado al receptor, la invocación independiente es `cargo run --release --bin chofikeyboard-cli -- identify 2.4g --confirm`.
+Por ejemplo, `cargo run --release --bin rgbdragon-cli -- identify usb --confirm` ejecuta la consulta real por cable. Para identificar por radio, con el teclado ya enlazado al receptor, la invocación independiente es `cargo run --release --bin rgbdragon-cli -- identify 2.4g --confirm`.
 
 La CLI exige una sola colección candidata y las características observadas en este equipo. Al abrirla verifica de nuevo VID, PID, revisión USB y capacidades. Las revisiones permitidas son `2001` para el cable y `0102` para el receptor. No sustituye un transporte por otro ni repite envíos. Ante una respuesta inesperada, guarda el diagnóstico y revisa el motivo antes de volver a consultar.
 
@@ -120,9 +120,9 @@ La consola muestra los informes de diagnóstico por stderr. En USB se resume el 
 `profile` crea la carpeta `backups` en el directorio desde el que se ejecuta y comprueba que pueda escribir en ella antes de abrir el teclado. Nunca sobrescribe un archivo existente. La carpeta queda fuera de Git.
 
 ```powershell
-cargo run --release --bin chofikeyboard-cli -- profile usb --confirm
-cargo run --release --bin chofikeyboard-cli -- verify backups\ARCHIVO.json
-cargo run --release --bin chofikeyboard-cli -- compare backups\PRIMERO.json backups\SEGUNDO.json
+cargo run --release --bin rgbdragon-cli -- profile usb --confirm
+cargo run --release --bin rgbdragon-cli -- verify backups\ARCHIVO.json
+cargo run --release --bin rgbdragon-cli -- compare backups\PRIMERO.json backups\SEGUNDO.json
 ```
 
 `verify` y `compare` trabajan solo con archivos, sin abrir el teclado. `verify` valida el formato, la firma y el SHA-256, y muestra el efecto, el brillo, la velocidad y el tiempo de reposo según los campos documentados por A7ALABS. `compare` enumera los bytes que difieren.
@@ -132,7 +132,7 @@ El respaldo contiene los 128 bytes del perfil. **No incluye la paleta, los color
 ### Color temporal por USB
 
 ```powershell
-cargo run --release --bin chofikeyboard-cli -- live "#FF0055" backups\RESPALDO-USB.json --confirm
+cargo run --release --bin rgbdragon-cli -- live "#FF0055" backups\RESPALDO-USB.json --confirm
 ```
 
 > **No escribas hasta que termine el comando.** En la primera ejecución real el color se vio bien, pero una tecla se quedó repitiendo cuando se apagó y volvió el efecto normal. La causa no está confirmada. Los detalles están en la [Fase 2C](../INVESTIGATION.md#fase-2c).
@@ -144,7 +144,7 @@ Que Windows acepte los cuadros no demuestra que el color se vea.
 #### Color según el audio
 
 ```powershell
-.\target\release\chofikeyboard-cli.exe pulse volumen backups\RESPALDO-USB.json --confirm
+.\target\release\rgbdragon-cli.exe pulse volumen backups\RESPALDO-USB.json --confirm
 ```
 
 El color pasa de azul con el volumen a 0, a verde a la mitad y a rojo al máximo. `volumen` sigue el control de volumen de Windows aunque no suene nada. `nivel` sigue la intensidad de lo que está sonando. Aplica las mismas comprobaciones que `live` y tampoco supera 10 cuadros por segundo.
@@ -156,8 +156,8 @@ La CLI consulta el volumen y el pico de la salida de audio que era la predetermi
 #### Música, portada y teclas
 
 ```powershell
-.\target\release\chofikeyboard-cli.exe music espectro backups\RESPALDO-USB.json --confirm
-.\target\release\chofikeyboard-cli.exe music portada backups\RESPALDO-USB.json --confirm
+.\target\release\rgbdragon-cli.exe music espectro backups\RESPALDO-USB.json --confirm
+.\target\release\rgbdragon-cli.exe music portada backups\RESPALDO-USB.json --confirm
 ```
 
 - **`espectro`** muestra un ecualizador, con los graves a la izquierda y los agudos a la derecha. Son 8 barras de dos columnas que suben de azul a rojo con la fuerza del sonido. El volumen de Windows marca hasta dónde llegan. Al 10 % alcanzan como mucho la fila de la Y y al 100 % la fila de Esc.

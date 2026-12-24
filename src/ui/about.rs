@@ -94,7 +94,7 @@ pub fn render_about() -> impl IntoElement {
                                 .text_size(px(24.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT))
-                                .child("chofikeyboard"),
+                                .child("rgbdragon"),
                         )
                         .child(
                             div()

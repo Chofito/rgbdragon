@@ -1,7 +1,7 @@
 //! Lógica pura de la interfaz: textos, disponibilidad de controles y escala del teclado.
 
-use chofikeyboard::control::{Mode, Phase, Settings, Status};
-use chofikeyboard::keys::BOARD;
+use rgbdragon::control::{Mode, Phase, Settings, Status};
+use rgbdragon::keys::BOARD;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {

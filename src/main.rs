@@ -6,15 +6,15 @@ mod ui;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use chofikeyboard::engine::Engine;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use rgbdragon::engine::Engine;
 
 fn main() {
     let simulated = std::env::args().any(|arg| arg == "--simular");
     let (engine, title) = if simulated {
-        (Engine::simulated(), "chofikeyboard (simulación)")
+        (Engine::simulated(), "rgbdragon (simulación)")
     } else {
-        (Engine::new(), "chofikeyboard")
+        (Engine::new(), "rgbdragon")
     };
     let engine = Rc::new(RefCell::new(engine));
     let ui_engine = Rc::clone(&engine);

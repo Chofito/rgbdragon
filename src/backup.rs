@@ -9,7 +9,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const FORMAT: &str = "chofikeyboard.profile.v1";
+const FORMAT: &str = "rgbdragon.profile.v1";
+/// Al leer solo importa la versión. El prefijo es el nombre del programa que lo guardó.
+const VERSION: &str = ".profile.v1";
 const MAX_FILE: u64 = 8192;
 
 fn checksum(bytes: &[u8]) -> String {
@@ -35,7 +37,7 @@ pub fn verify(path: &Path) -> io::Result<Profile> {
         _ => return Err(io::Error::other("Transporte o integridad no reconocidos.")),
     };
     let bytes: Vec<u8> = serde_json::from_value(doc["profile"].clone())?;
-    if doc["format"] != FORMAT
+    if !doc["format"].as_str().is_some_and(|f| f.ends_with(VERSION))
         || doc["signature"] != json!(BA)
         || doc["reads"] != 2
         || !doc["unix_ms"].is_u64()
@@ -127,7 +129,7 @@ mod tests {
     #[test]
     fn offline_backup_roundtrip_and_corruption() {
         let dir = std::env::temp_dir().join(format!(
-            "chofikeyboard-{}-{}",
+            "rgbdragon-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -148,6 +150,13 @@ mod tests {
         assert_eq!(verify(&another).unwrap(), p);
         fs::remove_file(another).unwrap();
         let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["format"] = json!("otro.profile.v1");
+        fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert_eq!(verify(&path).unwrap(), p);
+        doc["format"] = json!("rgbdragon.profile.v2");
+        fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert!(verify(&path).is_err());
+        doc["format"] = json!(FORMAT);
         doc["profile"][22] = json!(75);
         fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
         assert!(verify(&path).is_err());

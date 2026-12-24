@@ -600,18 +600,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
-name = "chofikeyboard"
-version = "0.7.0"
-dependencies = [
- "gpui",
- "gpui_platform",
- "serde_json",
- "sha2 0.10.9",
- "windows 0.58.0",
- "windows-sys 0.60.2",
-]
-
-[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3875,6 +3863,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "rgbdragon"
+version = "0.7.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows 0.58.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

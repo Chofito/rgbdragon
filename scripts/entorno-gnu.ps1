@@ -51,8 +51,8 @@ finally { Pop-Location }
 $marca = Join-Path $shaders 'origen.txt'
 $huella = (Get-FileHash $fuente).Hash
 if (-not (Test-Path $marca) -or (Get-Content $marca) -ne $huella) {
-    if (-not ('Chofi.D3D' -as [type])) {
-        Add-Type -Namespace Chofi -Name D3D -MemberDefinition @'
+    if (-not ('Rgbdragon.D3D' -as [type])) {
+        Add-Type -Namespace Rgbdragon -Name D3D -MemberDefinition @'
 [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Unicode)]
 public static extern int D3DCompileFromFile(string file, IntPtr defines, IntPtr include,
     [MarshalAs(UnmanagedType.LPStr)] string entry, [MarshalAs(UnmanagedType.LPStr)] string target,
@@ -67,9 +67,9 @@ public static extern int D3DWriteBlobToFile(IntPtr blob, string file, bool overw
             $codigo = [IntPtr]::Zero; $errores = [IntPtr]::Zero
             $entrada = "${modulo}_$($etapa[0])"
             # 0x8000 es el nivel de optimización 3, igual que fxc /O3.
-            $r = [Chofi.D3D]::D3DCompileFromFile($fuente, 0, 0, $entrada, "$($etapa[1])_4_1", 0x8000, 0, [ref]$codigo, [ref]$errores)
+            $r = [Rgbdragon.D3D]::D3DCompileFromFile($fuente, 0, 0, $entrada, "$($etapa[1])_4_1", 0x8000, 0, [ref]$codigo, [ref]$errores)
             if ($r -lt 0) { throw "No se pudo compilar el sombreador $entrada (0x$('{0:X8}' -f $r))." }
-            $r = [Chofi.D3D]::D3DWriteBlobToFile($codigo, (Join-Path $shaders "${modulo}_$($etapa[1]).cso"), $true)
+            $r = [Rgbdragon.D3D]::D3DWriteBlobToFile($codigo, (Join-Path $shaders "${modulo}_$($etapa[1]).cso"), $true)
             if ($r -lt 0) { throw "No se pudo guardar el sombreador $entrada." }
         }
     }

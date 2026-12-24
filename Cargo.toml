@@ -1,22 +1,22 @@
 [package]
-name = "chofikeyboard"
+name = "rgbdragon"
 version = "0.7.0"
 edition = "2024"
 license = "MIT"
 description = "Luces que siguen la música en el Redragon UCAL K673 PRO"
 publish = false
 authors = ["Rodolfo Robles"]
-default-run = "chofikeyboard"
+default-run = "rgbdragon"
 
 [lib]
-name = "chofikeyboard"
+name = "rgbdragon"
 
 [[bin]]
-name = "chofikeyboard"
+name = "rgbdragon"
 path = "src/main.rs"
 
 [[bin]]
-name = "chofikeyboard-cli"
+name = "rgbdragon-cli"
 path = "src/cli.rs"
 
 [dependencies]

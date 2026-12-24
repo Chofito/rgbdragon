@@ -47,9 +47,9 @@ jobs:
           **Experimental.** Para el Redragon UCAL K673 PRO por cable USB, en Windows 11. La versión de macOS todavía no está lista.
 
           1. Descarga el zip y descomprímelo.
-          2. Conecta el teclado por cable y abre `chofikeyboard.exe`.
+          2. Conecta el teclado por cable y abre `rgbdragon.exe`.
 
           El ejecutable no está firmado, así que Windows puede mostrar un aviso de SmartScreen. Al apagar las luces, una tecla que esté pulsada puede repetirse cerca de un segundo. Suelta antes el teclado y la rueda.
           FIN
           gh release create "$GITHUB_REF_NAME" paquete/* --verify-tag \
-            --title "chofikeyboard $GITHUB_REF_NAME" --notes-file notas.md
+            --title "rgbdragon $GITHUB_REF_NAME" --notes-file notas.md

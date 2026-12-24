@@ -1,6 +1,6 @@
-# Protocolo y técnicas de chofikeyboard
+# Protocolo y técnicas de rgbdragon
 
-Cómo habla chofikeyboard con el Redragon UCAL K673 PRO. Está escrito para quien no conoce el proyecto y, en particular, para quien haga la versión de macOS, que **todavía no está lista**.
+Cómo habla rgbdragon con el Redragon UCAL K673 PRO. Está escrito para quien no conoce el proyecto y, en particular, para quien haga la versión de macOS, que **todavía no está lista**.
 
 Si este documento contradice al código de [`src/`](../src), manda el código. El historial de pruebas está en [INVESTIGATION.md](../INVESTIGATION.md).
 
@@ -12,7 +12,7 @@ Cada dato lleva, cuando importa, una de estas marcas:
 
 ## 1. Resumen
 
-chofikeyboard **no es un controlador de sistema**. Es un programa normal que abre una colección HID del fabricante y habla con ella. Lee la identidad y el perfil de iluminación del teclado y le envía color temporal por cable. No escribe el perfil ni el firmware. El color dura mientras lleguen cuadros, así que un programa tiene que seguir transmitiendo. Al terminar, el teclado vuelve a su efecto. **Confirmado**: en la variante `BA`, los cuadros por USB se ven sin cambiar antes el perfil. Por 2.4 GHz solo se han probado lecturas. No hay color por radio.
+rgbdragon **no es un controlador de sistema**. Es un programa normal que abre una colección HID del fabricante y habla con ella. Lee la identidad y el perfil de iluminación del teclado y le envía color temporal por cable. No escribe el perfil ni el firmware. El color dura mientras lleguen cuadros, así que un programa tiene que seguir transmitiendo. Al terminar, el teclado vuelve a su efecto. **Confirmado**: en la variante `BA`, los cuadros por USB se ven sin cambiar antes el perfil. Por 2.4 GHz solo se han probado lecturas. No hay color por radio.
 
 Una sesión de color:
 
@@ -303,7 +303,7 @@ El audio, las portadas y las pulsaciones se procesan en memoria. No se guardan n
 | Detectar teclas | Raw Input, que entrega copia sin frenar la escritura | [typing.rs](../src/typing.rs) |
 | Códigos de tecla | Códigos físicos de Windows (set 1) | [keys.rs](../src/keys.rs) |
 
-Para HID, el proyecto de A7ALABS usa en macOS IOKit con IOHIDManager e IOHIDDevice, y pide permiso de Input Monitoring (**externo**, no probado aquí). Sirve de referencia para el acceso, no para la política de envío: reintenta escrituras, cosa que chofikeyboard no hace.
+Para HID, el proyecto de A7ALABS usa en macOS IOKit con IOHIDManager e IOHIDDevice, y pide permiso de Input Monitoring (**externo**, no probado aquí). Sirve de referencia para el acceso, no para la política de envío: reintenta escrituras, cosa que rgbdragon no hace.
 
 ## 9. Qué no se sabe todavía
 

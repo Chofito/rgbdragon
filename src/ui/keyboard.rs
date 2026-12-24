@@ -1,11 +1,11 @@
 //! Dibujo en código del Redragon K673 PRO (distribución US según `keys::CAPS`).
 //! Dos pasadas: primero toda la luz difusa bajo la placa, después las teclas en relieve.
 
-use chofikeyboard::keys::{BOARD, CAPS, Cap, KNOB};
 use gpui::{
     BoxShadow, FontWeight, IntoElement, div, linear_color_stop, linear_gradient, point, prelude::*,
     px, rgb, rgba,
 };
+use rgbdragon::keys::{BOARD, CAPS, Cap, KNOB};
 
 use super::theme::{
     CHASSIS_BOTTOM, CHASSIS_INNER, CHASSIS_RIM, CHASSIS_TOP, FONT_DISPLAY, FONT_SYMBOL, KEY_SKIRT,

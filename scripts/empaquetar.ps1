@@ -3,12 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $version = (Select-String -Path "$raiz\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-$nombre = "chofikeyboard-$version-windows-x64"
+$nombre = "rgbdragon-$version-windows-x64"
 $salida = "$raiz\target\paquete"
 if (Test-Path $salida) { Remove-Item -Recurse -Force $salida }
 $carpeta = New-Item -ItemType Directory -Force "$salida\$nombre"
 
-$archivos = 'target\release\chofikeyboard.exe', 'target\release\chofikeyboard-cli.exe',
+$archivos = 'target\release\rgbdragon.exe', 'target\release\rgbdragon-cli.exe',
     'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'INVESTIGATION.md', 'docs'
 foreach ($archivo in $archivos) { Copy-Item -Recurse "$raiz\$archivo" $carpeta }
 

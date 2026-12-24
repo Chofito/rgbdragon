@@ -31,11 +31,8 @@ pub struct Engine {
 impl Engine {
     /// Recupera los ajustes guardados. No abre el teclado ni lee nada hasta `turn_on`.
     pub fn new() -> Self {
-        let file = env::var_os("APPDATA").map(|dir| {
-            PathBuf::from(dir)
-                .join("chofikeyboard")
-                .join("ajustes.json")
-        });
+        let file = env::var_os("APPDATA")
+            .map(|dir| PathBuf::from(dir).join("rgbdragon").join("ajustes.json"));
         let settings = file.as_deref().map(load).unwrap_or_default();
         Self {
             control: Arc::new(Control::new(settings)),
@@ -215,7 +212,7 @@ mod tests {
 
     #[test]
     fn settings_survive_a_restart_and_bad_files() {
-        let dir = env::temp_dir().join(format!("chofikeyboard-ajustes-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("rgbdragon-ajustes-{}", std::process::id()));
         let file = dir.join("sub").join("ajustes.json");
         assert_eq!(load(&file), Settings::default());
 

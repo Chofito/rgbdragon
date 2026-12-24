@@ -84,7 +84,7 @@ impl Deadline {
 fn single_session() -> Result<OwnedHandle, String> {
     // SAFETY: nombre estático NUL, sin propietario. La existencia del objeto
     // serializa instancias de esta CLI hasta el cierre del último handle.
-    let raw = unsafe { CreateMutexW(std::ptr::null(), 0, w!("Local\\chofikeyboard-identify")) };
+    let raw = unsafe { CreateMutexW(std::ptr::null(), 0, w!("Local\\rgbdragon-identify")) };
     if raw.is_null() {
         return Err(io::Error::last_os_error().to_string());
     }

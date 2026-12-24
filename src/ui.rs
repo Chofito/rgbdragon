@@ -1,4 +1,4 @@
-//! Interfaz principal de chofikeyboard: escenario del teclado, consola de efectos y navegación.
+//! Interfaz principal de rgbdragon: escenario del teclado, consola de efectos y navegación.
 
 mod about;
 mod keyboard;
@@ -9,12 +9,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use chofikeyboard::control::{Mode, Phase, Settings, Status};
-use chofikeyboard::engine::Engine;
 use gpui::{
     App, Context, FocusHandle, FontWeight, KeyBinding, Role, Toggled, Window, actions, div,
     linear_color_stop, linear_gradient, prelude::*, px, rgb,
 };
+use rgbdragon::control::{Mode, Phase, Settings, Status};
+use rgbdragon::engine::Engine;
 
 use state::{
     Section, background_detail, controls_state, keyboard_unit_size, mode_description, mode_label,
@@ -33,7 +33,7 @@ const STAGE_BAR_HEIGHT: f32 = 36.0;
 const CONSOLE_EST_HEIGHT: f32 = 148.0;
 const FOOTER_HEIGHT: f32 = 34.0;
 
-actions!(chofikeyboard, [Tab, TabPrev]);
+actions!(rgbdragon, [Tab, TabPrev]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -378,7 +378,7 @@ impl Panel {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT))
                                     .whitespace_nowrap()
-                                    .child("chofikeyboard"),
+                                    .child("rgbdragon"),
                             )
                             .child(
                                 div()
@@ -907,7 +907,7 @@ impl Render for Panel {
         div()
             .id("root")
             .role(Role::Application)
-            .aria_label("chofikeyboard")
+            .aria_label("rgbdragon")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &Tab, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, window, cx| window.focus_prev(cx)))

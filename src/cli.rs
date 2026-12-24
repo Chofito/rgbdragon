@@ -1,5 +1,5 @@
 //! Línea de comandos para diagnóstico y pruebas. La app con ventana es main.rs.
-use chofikeyboard::{
+use rgbdragon::{
     audio, backup, console,
     control::{Control, Mode, Settings},
     device::{self, Route},
@@ -8,11 +8,11 @@ use chofikeyboard::{
     show,
 };
 #[cfg(windows)]
-use chofikeyboard::{transport, windows};
+use rgbdragon::{transport, windows};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const HELP: &str = "chofikeyboard-cli — diagnóstico del K673 en Windows
+const HELP: &str = "rgbdragon-cli — diagnóstico del K673 en Windows
   devices   Lista colecciones de fabricante conocidas
   info      Contrasta los informes del receptor con la referencia
   probe    <2.4g|usb> [--dry-run|--confirm]    Enlace por radio o presencia USB pasiva

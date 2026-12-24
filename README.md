@@ -1,14 +1,14 @@
-# chofikeyboard
+# rgbdragon
 
 Luces que siguen tu música en el Redragon UCAL K673 PRO, sin el programa de Redragon.
 
-![La app chofikeyboard](docs/captura.png)
+![La app rgbdragon](docs/captura.png)
 
 > **Experimental.** Se ha probado en una sola unidad, con Windows 11. Funciona solo por cable USB. Antes de apagar las luces, lee [Apagar sin sorpresas](#apagar-sin-sorpresas).
 
 ## Qué hace
 
-chofikeyboard es una app de escritorio ligera y de código abierto. Muestra en el teclado 8 barras que se mueven con lo que suena, con los graves a la izquierda y los agudos a la derecha. El volumen de Windows marca la altura máxima.
+rgbdragon es una app de escritorio ligera y de código abierto. Muestra en el teclado 8 barras que se mueven con lo que suena, con los graves a la izquierda y los agudos a la derecha. El volumen de Windows marca la altura máxima.
 
 | Modo | Colores |
 | --- | --- |
@@ -36,7 +36,7 @@ Es para el **K673 PRO**. Si tu teclado es otra variante del K673 y no da la firm
 
 1. Descarga el zip de la [última versión](../../releases/latest).
 2. Descomprímelo.
-3. Abre `chofikeyboard.exe`.
+3. Abre `rgbdragon.exe`.
 
 El ejecutable no está firmado, así que Windows puede mostrar un aviso de SmartScreen.
 
@@ -81,14 +81,14 @@ Nada se guarda ni se envía.
 - **Portada.** La lee de los controles multimedia de Windows. No usa tu cuenta de Spotify ni internet.
 - **Teclas.** Lee qué tecla del K673 pulsas solo si la opción de luz al pulsar está activa.
 
-Un antivirus o un sistema antitrampas podría desconfiar de una app que lee el teclado. Cierra chofikeyboard antes de jugar.
+Un antivirus o un sistema antitrampas podría desconfiar de una app que lee el teclado. Cierra rgbdragon antes de jugar.
 
 ## Línea de comandos
 
-Para diagnóstico existe `chofikeyboard-cli.exe`. Sus opciones se ven con:
+Para diagnóstico existe `rgbdragon-cli.exe`. Sus opciones se ven con:
 
 ```powershell
-.\chofikeyboard-cli.exe --help
+.\rgbdragon-cli.exe --help
 ```
 
 ## Compilar
