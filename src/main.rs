@@ -28,7 +28,7 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(400.), px(616.)), cx);
+        let bounds = Bounds::centered(None, size(px(1060.), px(660.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -36,7 +36,7 @@ fn main() {
                     title: Some(title.into()),
                     ..Default::default()
                 }),
-                is_resizable: false,
+                window_min_size: Some(size(px(920.), px(580.))),
                 ..Default::default()
             },
             move |window, cx| cx.new(|cx| ui::Panel::new(ui_engine, window, cx)),

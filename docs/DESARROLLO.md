@@ -171,7 +171,7 @@ Se termina con Enter, igual que `pulse`, pero no tiene límite de tiempo. Cerrar
 ## Organización del código
 
 - [src/main.rs](../src/main.rs) abre la ventana y, al cerrarla, espera a que el teclado quede libre.
-- [src/ui.rs](../src/ui.rs) dibuja la interfaz con GPUI. Solo habla con el motor.
+- [src/ui.rs](../src/ui.rs) dibuja la interfaz con GPUI. Solo habla con el motor. En [src/ui](../src/ui) están el teclado, los colores, los textos según el estado y la sección «Acerca de».
 - [src/engine.rs](../src/engine.rs) enciende y apaga las luces en segundo plano y guarda los ajustes.
 - [src/control.rs](../src/control.rs) contiene los ajustes y el estado que comparten la interfaz y el hilo que transmite.
 - [src/cli.rs](../src/cli.rs) interpreta los argumentos de la línea de comandos y separa simulación e inspección.

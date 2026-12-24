@@ -62,7 +62,7 @@ Suelta el teclado y la rueda antes de apagar, y espera unos 9 segundos a que ter
 Comprueba que esté conectado por cable USB, porque por 2.4 GHz todavía no hay color. Si es otra variante del K673, puede que la app la haya rechazado.
 
 **Las barras tardan en moverse.**
-La conexión con el audio puede tardar unos segundos la primera vez.
+Windows puede tardar unos segundos en entregar el sonido, sobre todo la primera vez. Si pasan más de 20, la app te avisa. En ese caso apaga las luces y reinicia el equipo, porque el servicio de sonido de Windows puede haberse quedado sin responder.
 
 **Las barras no llegan muy arriba.**
 La altura máxima depende del volumen de Windows. Súbelo.
