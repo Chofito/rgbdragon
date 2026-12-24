@@ -2,6 +2,11 @@
 use crate::lighting::Pixels;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+const NO_SOUND: &str = "Windows no entrega el sonido, así que las barras no se mueven. La portada y las teclas siguen funcionando. Si no conecta, apaga las luces y reinicia el equipo.";
+/// Lo normal en las pruebas fueron entre 2 y 15 segundos.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -110,6 +115,18 @@ impl Control {
         if status.phase != Phase::Off {
             change(&mut status);
         }
+    }
+
+    /// Anota si llega el sonido. Avisa si Windows tarda demasiado y retira el aviso al llegar.
+    pub fn sound(&self, connected: bool, waited: Duration) {
+        self.update(|s| {
+            s.audio = connected;
+            if connected {
+                s.message.take_if(|m| m == NO_SOUND);
+            } else if waited >= PATIENCE && s.message.is_none() {
+                s.message = Some(NO_SOUND.into());
+            }
+        });
     }
 
     /// Muestra un problema en cualquier momento.
@@ -221,6 +238,26 @@ mod tests {
         let status = control.status();
         assert_eq!((status.phase, status.audio), (Phase::Off, false));
         assert_eq!(status.message.as_deref(), Some("plazo"));
+    }
+
+    #[test]
+    fn a_long_wait_for_sound_is_announced_until_it_arrives() {
+        let control = Control::default();
+        let message = || control.status().message;
+        assert!(control.begin());
+        control.sound(false, Duration::from_secs(19));
+        assert_eq!(message(), None);
+        control.sound(false, PATIENCE);
+        assert_eq!(message().as_deref(), Some(NO_SOUND));
+        control.sound(true, Duration::ZERO);
+        assert_eq!(message(), None);
+        assert!(control.status().audio);
+
+        // No pisa ni borra otro aviso.
+        control.tell("otro".into());
+        control.sound(false, PATIENCE);
+        control.sound(true, Duration::ZERO);
+        assert_eq!(message().as_deref(), Some("otro"));
     }
 
     #[test]

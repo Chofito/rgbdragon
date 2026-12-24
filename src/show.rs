@@ -220,6 +220,8 @@ mod sources {
         control: Arc<Control>,
         mixer: Mixer,
         start: Instant,
+        /// Último momento en que llegó el sonido.
+        heard: Duration,
         levels: Arc<Mutex<Option<Levels>>>,
         cover: Option<Arc<Mutex<Option<Grid>>>>,
         typing: Option<Listener>,
@@ -237,6 +239,7 @@ mod sources {
             Self {
                 mixer: Mixer::new(seed),
                 start: Instant::now(),
+                heard: Duration::ZERO,
                 levels,
                 cover: None,
                 typing: may_listen.then(|| Listener::start(Arc::clone(&control))),
@@ -282,10 +285,11 @@ mod sources {
                 .cover
                 .as_ref()
                 .and_then(|x| x.lock().ok().and_then(|x| *x));
-            self.control.update(|s| {
-                s.audio = levels.is_some();
-                s.cover = cover.is_some();
-            });
+            if levels.is_some() {
+                self.heard = now;
+            }
+            self.control.sound(levels.is_some(), now - self.heard);
+            self.control.update(|s| s.cover = cover.is_some());
             let status = format!(
                 "audio {}  portada {}",
                 if levels.is_some() {

@@ -151,7 +151,7 @@ pub use loopback::listen;
 mod loopback {
     use super::{Analyzer, Levels, RATE, reach};
     use crate::audio::{Com, Meter};
-    use std::sync::{Mutex, Weak};
+    use std::sync::{Mutex, PoisonError, Weak};
     use std::thread;
     use std::time::Duration;
     use windows::Win32::Media::Audio::{
@@ -256,8 +256,13 @@ mod loopback {
         }
     }
 
+    /// Una sola captura en todo el programa. Windows puede tardar en abrirla, y pedirle otra
+    /// mientras tanto solo empeora la espera.
+    static TURN: Mutex<()> = Mutex::new(());
+
     /// Escucha hasta que el destino deja de existir. `None` si no hay salida de audio.
     pub fn listen(levels: Weak<Mutex<Option<Levels>>>) {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(_com) = Com::start() else { return };
         while levels.strong_count() > 0 {
             if let (Ok(source), Ok(meter)) = (Loopback::open(), Meter::open()) {
