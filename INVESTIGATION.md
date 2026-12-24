@@ -377,7 +377,7 @@ El propietario pidió un comando que siga el volumen del equipo y termine cuando
 
 ### App con ventana
 
-La versión 0.7.0 añade una ventana con interruptor. **Falta probarla en el teclado real.** El cuadro, la cabecera, el ritmo y las consultas son los de las fases anteriores. No hay operaciones HID nuevas.
+La versión 0.7.0 añade una ventana con interruptor. **Probada en el teclado real por cable USB** el 23 de diciembre de 2026: su dueño informó de que todo funcionaba bien. El cuadro, la cabecera, el ritmo y las consultas son los de las fases anteriores. No hay operaciones HID nuevas.
 
 - **Sin respaldo previo.** La app exige la firma `0xBA` y un perfil válido, pero no lo compara con un archivo. Al apagar vuelve a leerlo y avisa si cambió algún byte. La línea de comandos conserva la comparación con el respaldo.
 - **Ajustes en marcha.** El modo, el fondo y la luz por tecla se pueden cambiar con las luces encendidas. Con la luz por tecla desactivada, el programa retira su suscripción a Raw Input y deja de recibir teclas.
